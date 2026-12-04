@@ -2,6 +2,8 @@
 
 **Private meeting notes that do the follow-ups.**
 
+🥈 **2nd place, Privacy & Private AI track, NEAR Hackathon (Nov 2026)**: [results](https://x.com/ilblackdragon/status/2128944685427326985)
+
 Meeting-notes apps upload your calls to servers you can't inspect and ask you to trust them. Aftercall, a Mac app, checks NEAR AI Cloud's secure hardware (TEEs) before anything leaves the Mac, sends the transcript end-to-end encrypted to the attested model, and puts a proof on NEAR that anyone can re-check in a browser, with nothing of the meeting in it. [Who can see what](docs/privacy.md#who-can-see-what), audio included, is one table.
 
 Then it does what the call agreed, within limits it can't change. On 8 Nov, from the Mac app on NEAR testnet, a call agreed to pay Kemi $5 and $5,000: the 5 USDC was paid from a NEAR contract, and the $5,000, over the cap, was held for the owner's own wallet.
@@ -218,7 +220,7 @@ Every claim with its exact test names: [docs/proven.md](docs/proven.md).
 
 ## Hackathon tracks
 
-Built for NEAR HACKATHON (1–14 Nov 2026). How each track is answered, with files and tests: [judging.md](docs/judging.md#tracks).
+Built for NEAR HACKATHON (1–14 Nov 2026), where it won 2nd place in the Privacy & Private AI track ([results](https://x.com/ilblackdragon/status/2128944685427326985), 4 Dec 2026). How each track is answered, with files and tests: [judging.md](docs/judging.md#tracks).
 
 | Track | In Aftercall |
 | --- | --- |
