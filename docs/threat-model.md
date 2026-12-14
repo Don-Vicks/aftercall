@@ -78,6 +78,16 @@ Only a hash goes on chain, never the meeting. Anyone can re-check a proof link i
   - It keeps claim links only as a token hash and an amount.
   - It hands out the shared tester key under install, total and per-address limits.
   - Code: `apps/backend`.
+- **The gas relayer** (`apps/backend/src/sponsor`):
+  - It sends a payee's signed `confirm_escrow` or `return_escrow` and pays the gas. It can't change the call: the payee's wallet signed it, and NEAR checks that signature.
+  - The relayer account's key is the only key involved. If it's stolen, the thief gets the relayer account's NEAR and nothing else: the account has no rights on the contract or on anyone's agent wallet. Keep only a little NEAR on it.
+  - Before spending anything, the backend checks that the call is one the contract would accept right now:
+    - the escrow exists;
+    - the signer is its payee, signing with a full-access key;
+    - it's open, or confirmed when returning;
+    - the terms hash matches;
+    - it attaches exactly 1 yoctoNEAR and no more gas than the call needs.
+  - Daily limits per account, per IP and in all cap what a flood of real but pointless calls could cost (`SPONSOR_DAILY`).
 - **The phone relay:** it holds only sealed blobs (X25519 and XChaCha20-Poly1305) that it can't read. The Mac re-checks every tap against the same caps (`packages/core/src/relay/`).
 - **iCloud Drive, if you turn on backup:** it gets one file sealed with a key derived from your recovery phrase. The phrase is never stored; the key stays in the Keychain.
 
