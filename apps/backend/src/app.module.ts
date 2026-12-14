@@ -11,6 +11,8 @@ import { MemoryClaimsStore, PgClaimsStore } from "./claims/claims.store";
 import { RelayController } from "./relay/relay.controller";
 import { RelayService } from "./relay/relay.service";
 import { MemoryRelayStore, PgRelayStore } from "./relay/relay.store";
+import { SponsorController } from "./sponsor/sponsor.controller";
+import { SponsorService, relayerFromEnv, rpcSponsor } from "./sponsor/sponsor.service";
 import { StatsController } from "./stats/stats.controller";
 import { StatsService, rpcChainStats } from "./stats/stats.service";
 import { MemoryCounters, PgCounters, type Counters } from "./stats/counters";
@@ -49,7 +51,7 @@ function nearAiAdmin() {
 const number = (value: string | undefined, fallback: number) => (value && Number.isFinite(Number(value)) ? Number(value) : fallback);
 
 @Module({
-  controllers: [HealthController, AuthController, EmailController, ClaimsController, StatsController, TesterKeysController, RelayController],
+  controllers: [HealthController, AuthController, EmailController, ClaimsController, StatsController, TesterKeysController, RelayController, SponsorController],
   providers: [
     { provide: NEAR_ENV, useFactory: () => nearEnv() },
     {
@@ -135,6 +137,12 @@ const number = (value: string | undefined, fallback: number) => (value && Number
         await store.migrate();
         return new RelayService(store, daily);
       },
+    },
+    {
+      provide: SponsorService,
+      inject: [NEAR_ENV, DAILY_COUNTS],
+      useFactory: (near: ReturnType<typeof nearEnv>, daily: DailyCounts) =>
+        new SponsorService({ network: near.network, contract: near.contract, relayer: relayerFromEnv() }, rpcSponsor(near.rpcUrl), daily),
     },
     {
       provide: StatsService,
