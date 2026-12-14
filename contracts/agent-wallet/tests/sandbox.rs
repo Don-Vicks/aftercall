@@ -265,16 +265,16 @@ async fn proofs_are_charged_and_never_overwritten() -> anyhow::Result<()> {
     let app = limited_key(&e).await?;
     let credit_before = wallet_field(&e, "storage_credit").await?;
     app.call(e.wallet.id(), "record_proof")
-        .args_json(json!({ "meeting_id": "m-1", "proof_hash": "9f3a00c21e", "model": "Qwen/Qwen3.8-27B" }))
+        .args_json(json!({ "meeting_id": "m-1", "proof_hash": "9f3a".repeat(16), "model": "Qwen/Qwen3.8-27B" }))
         .transact().await?.into_result()?;
     assert!(wallet_field(&e, "storage_credit").await? < credit_before, "proof storage is charged to the user");
 
     let again = app.call(e.wallet.id(), "record_proof")
-        .args_json(json!({ "meeting_id": "m-1", "proof_hash": "different", "model": "x" }))
+        .args_json(json!({ "meeting_id": "m-1", "proof_hash": "ab".repeat(32), "model": "x" }))
         .transact().await?;
     assert!(format!("{:?}", again.into_result().unwrap_err()).contains("PROOF_EXISTS"));
     let proof: serde_json::Value = e.wallet.view("get_proof").args_json(json!({ "owner": e.victor.id(), "meeting_id": "m-1" })).await?.json()?;
-    assert_eq!(proof["proof_hash"], "9f3a00c21e");
+    assert_eq!(proof["proof_hash"], "9f3a".repeat(16));
     Ok(())
 }
 
