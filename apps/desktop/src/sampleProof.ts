@@ -16,6 +16,8 @@ export const sampleProof = {
   notes: fixture.notes as unknown as Notes,
   yourNotes: fixture.yourNotes,
   yourNotesSalt: fixture.yourNotesSalt,
+  /** Absent in a test proof made before the transcript and notes hashes were salted. */
+  contentSalt: (fixture as { contentSalt?: string }).contentSalt,
 };
 
 /** "2 Nov 2026": the day the test proof was made. */
@@ -48,7 +50,7 @@ const PASSED: Partial<Record<Check["id"], (c: Check) => string>> = {
  */
 export function runSampleChecks(): SampleCheck[] {
   const p = sampleProof;
-  const ran = verifyProof(p.bundle, null, p.notes, { text: p.yourNotes, salt: p.yourNotesSalt })
+  const ran = verifyProof(p.bundle, null, p.notes, { text: p.yourNotes, salt: p.yourNotesSalt }, p.contentSalt)
     // Not on NEAR: listed below as not checked, never as failed or passed.
     .filter((c) => c.id !== "on-chain" && c.id !== "matches")
     .map((c) => (c.ok && PASSED[c.id] ? { ...c, detail: PASSED[c.id]!(c) } : c));

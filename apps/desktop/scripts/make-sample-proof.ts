@@ -90,7 +90,7 @@ const result = await processRecording(
   async () => {},
 );
 
-const failing = verifyProof(result.proof, null, result.notes, { text: result.meeting.yourNotes ?? "", salt: result.yourNotesSalt })
+const failing = verifyProof(result.proof, null, result.notes, { text: result.meeting.yourNotes ?? "", salt: result.yourNotesSalt }, result.contentSalt)
   .filter((c) => !c.ok && c.id !== "on-chain" && c.id !== "matches")
   .map((c) => c.id);
 if (failing.length) throw new Error(`the sample proof doesn't re-check: ${failing.join(", ")}`);
@@ -102,6 +102,7 @@ const fixture = {
   notes: result.notes,
   yourNotes: result.meeting.yourNotes ?? "",
   yourNotesSalt: result.yourNotesSalt,
+  contentSalt: result.contentSalt,
 };
 writeFileSync(out, `${JSON.stringify(fixture, null, 2)}\n`);
 console.log(`wrote ${out} (${result.proof.checks.length} recorded checks)`);

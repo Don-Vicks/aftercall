@@ -3,7 +3,7 @@ import { NOTES_SYSTEM_PROMPT, OVERALL_SYSTEM_PROMPT, SECTION_PROMPT, notesJsonSc
 import { mergeSectionNotes, overallRequestText, planSections, sectionHeading, type Section } from "./sections.ts";
 import { decryptPieces, parseChatStream, type StreamProgress } from "./stream.ts";
 import { mergeTranscript, numberedTranscript, type TranscribedChunk, type WhisperResult } from "./transcript.ts";
-import { sha256Hex, yourNotesHash } from "./verify.ts";
+import { contentHash, sha256Hex, yourNotesHash } from "./verify.ts";
 import type { E2eeRecord, ProofBundleV2, ProofBundleV3 } from "./bundle.ts";
 import { lineTreeOf } from "./lines.ts";
 import { attestGateway, attestModel, attestedKeys, failedLabels, gatewayChecks, gatewayTlsPin, loadNvidiaKeys, modelChecks, tlsPinMismatch, type ModelAttestation, type TeeTransport, type VerifiedTee } from "../tee/attest.ts";
@@ -350,6 +350,11 @@ export interface ProcessResult {
    * carries that one line's salt, never the key.
    */
   lineKey: string;
+  /**
+   * The random salt behind `proof.transcriptHash` and `proof.notesHash` (`contentSalted`).
+   * Saved only in notes.json (encrypted on the Mac), never in the proof or its public link.
+   */
+  contentSalt: string;
   /** What this run probably cost in NEAR AI credit. Not in the proof. */
   cost: CostEstimate;
 }
@@ -781,6 +786,7 @@ export async function processRecording(
   });
   const yourNotesSalt = yourNotes ? t.randomHex() : undefined;
   const lineKey = t.randomHex();
+  const contentSalt = t.randomHex();
   const notice = cleanNotice(input.notice);
   const count = (kind: Dropped["kind"]) => dropped.filter((d) => d.kind === kind).length;
 
@@ -796,8 +802,9 @@ export async function processRecording(
     checks,
     evidence,
     checkedAt: new Date().toISOString(),
-    transcriptHash: sha256Hex(enc.encode(JSON.stringify(transcript))),
-    notesHash: sha256Hex(enc.encode(JSON.stringify(notes))),
+    transcriptHash: contentHash(contentSalt, transcript),
+    notesHash: contentHash(contentSalt, notes),
+    contentSalted: true as const,
     ...(yourNotes && yourNotesSalt ? { yourNotesHash: yourNotesHash(yourNotesSalt, yourNotes) } : {}),
     dropped: { decisions: count("decision"), actionItems: count("action item"), followUps: count("follow-up") },
     ...(notice ? { notice } : {}),
@@ -824,6 +831,7 @@ export async function processRecording(
     checks,
     ...(yourNotesSalt ? { yourNotesSalt } : {}),
     lineKey,
+    contentSalt,
     cost: estimateCost({ whisperSeconds, chat: { model: SUMMARY_MODEL, usage: sumUsage(calls.map((c) => c.usage)) } }),
     proof,
   };

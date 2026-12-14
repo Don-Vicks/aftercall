@@ -80,11 +80,11 @@ export function VerifySheet({
       setError(null);
       try {
         const onChain = saved.onChain ? await near.getProof(saved.onChain.owner, saved.proof.meetingId) : null;
-        if (!cancelled) setChecks(verifyProof(saved.proof, onChain, saved.notes, yours));
+        if (!cancelled) setChecks(verifyProof(saved.proof, onChain, saved.notes, yours, saved.contentSalt));
       } catch (e) {
         if (!cancelled) {
           setError(`Couldn't read NEAR: ${String(e)}`);
-          setChecks(verifyProof(saved.proof, null, saved.notes, yours));
+          setChecks(verifyProof(saved.proof, null, saved.notes, yours, saved.contentSalt));
         }
       }
       if (!saved.onChain) {
