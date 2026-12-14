@@ -24,7 +24,7 @@ import {
 import { droppedLine, encodePublicProof, noticeLine, proofHash, verifyProof, verifyProofGpu } from "./proof.ts";
 import { checkLineProof, lineTreeOf, proveLine } from "./lines.ts";
 import { NOTES_SYSTEM_PROMPT, OVERALL_SYSTEM_PROMPT } from "./schema.ts";
-import { sha256Hex, yourNotesHash } from "./verify.ts";
+import { contentHash, sha256Hex, yourNotesHash } from "./verify.ts";
 import { decryptWith, encryptTo } from "../tee/e2ee.ts";
 import { GATEWAY_TLS, attestationFor, decodeQuote, fakeNras, piecesOf, sseStream, teeKey, type TeeKey } from "../tee/testkit.ts";
 import type { StreamProgress } from "./stream.ts";
@@ -297,7 +297,7 @@ test("a recording becomes verified, end-to-end encrypted notes with only quote-b
   assert.ok(!JSON.stringify(p).includes("fifty dollar"), "the proof holds no meeting content");
 
   // The proof re-checks on its own, as the public Verify page runs it.
-  assert.deepEqual(failed(verifyProof(p, null, result.notes)), ["on-chain", "matches"]);
+  assert.deepEqual(failed(verifyProof(p, null, result.notes, undefined, result.contentSalt)), ["on-chain", "matches"]);
   const gpu = await verifyProofGpu(p, JSON.parse(await ai.transport.nvidiaKeys()));
   assert.equal(gpu?.ok, true);
 
@@ -477,6 +477,32 @@ test("the proof carries a salted hash of your notes; the salt stays out of it", 
   assert.equal(verifyProof(result.proof, null, result.notes).some((c) => c.id === "your-notes"), false, "the public page can't check them");
 });
 
+test("the transcript and notes hashes are salted, so a short call can't be guessed from the public proof", async () => {
+  const ai = await fakeNearAi({ notes });
+  const r = await processRecording(ai.transport, input, undefined, noWait);
+  const salt = r.contentSalt;
+  assert.match(salt, /^[0-9a-f]{64}$/);
+  assert.notEqual(salt, r.lineKey, "its own salt, not the line key");
+  assert.equal(r.proof.contentSalted, true);
+  assert.equal(r.proof.transcriptHash, contentHash(salt, r.meeting.transcript));
+  assert.equal(r.proof.notesHash, contentHash(salt, r.notes));
+  assert.notEqual(r.proof.transcriptHash, sha256Hex(JSON.stringify(r.meeting.transcript)), "a guess of the transcript no longer matches");
+  assert.notEqual(r.proof.notesHash, sha256Hex(JSON.stringify(r.notes)), "a guess of the notes no longer matches");
+  const link = encodePublicProof({ network: "testnet", contract: "aftercall.testnet", owner: "victor.testnet", bundle: r.proof });
+  assert.ok(!Buffer.from(link, "base64url").toString().includes(salt), "the salt is not in the public link");
+
+  const unchanged = (shown: unknown, s: string | undefined) => verifyProof(r.proof, null, shown, undefined, s).find((c) => c.id === "unchanged");
+  assert.equal(unchanged(r.notes, salt)?.ok, true);
+  assert.equal(unchanged({ ...r.notes, title: "Edited" }, salt)?.ok, false);
+  assert.equal(unchanged(r.notes, "00".repeat(32))?.ok, false, "the wrong salt doesn't pass");
+  assert.equal(unchanged(r.notes, undefined)?.detail, "The salt for the notes is missing from this Mac's copy");
+  assert.equal(verifyProof(r.proof, null).some((c) => c.id === "unchanged"), false, "the public page doesn't check the notes");
+
+  // A proof made before salting keeps its plain hashes, and its notes still check without a salt.
+  const { contentSalted: _, ...old } = { ...r.proof, notesHash: sha256Hex(JSON.stringify(r.notes)) };
+  assert.equal(verifyProof(old, null, r.notes).find((c) => c.id === "unchanged")?.ok, true);
+});
+
 test("without your notes nothing changes: no block, no salt, no hash key", async () => {
   for (const yourNotes of [undefined, "", "   \n ", "<<< >>>"]) {
     const ai = await fakeNearAi({ notes });
@@ -619,7 +645,7 @@ test("the notes are streamed: one request, the signature checked over the exact 
   assert.ok(progress.length > 2 && progress[progress.length - 1] > 0 && progress.every((n, i) => i === 0 || n >= progress[i - 1]), `progress ${progress}`);
   assert.equal(r.meeting.verified, true);
   assert.equal(r.proof.version, 2, "a one-request call keeps the version 2 proof");
-  assert.deepEqual(failed(verifyProof(r.proof, null, r.notes)), ["on-chain", "matches"]);
+  assert.deepEqual(failed(verifyProof(r.proof, null, r.notes, undefined, r.contentSalt)), ["on-chain", "matches"]);
   assert.equal(r.cost.chat?.completionTokens, 1_500, "usage from the stream's last usage chunk");
 });
 
@@ -740,10 +766,10 @@ test("a long call is written up in parts at once, then one short overall request
   assert.deepEqual(p.calls.map((c) => c.requestHash), ai.seenByGateway.map((b) => sha256Hex(b)));
   assert.ok(!("signature" in p) && !("requestHash" in p));
   assert.deepEqual(p.lineTree, lineTreeOf(r.meeting.transcript, r.lineKey), "a long call's proof commits to its lines too");
-  assert.deepEqual(failed(verifyProof(p, null, r.notes)), ["on-chain", "matches"]);
+  assert.deepEqual(failed(verifyProof(p, null, r.notes, undefined, r.contentSalt)), ["on-chain", "matches"]);
   assert.equal((await verifyProofGpu(p, JSON.parse(await ai.transport.nvidiaKeys())))?.ok, true);
   assert.equal(r.notes.title, "Long sync", "notesHash covers the merged notes the app shows");
-  assert.equal(p.notesHash, sha256Hex(JSON.stringify(r.notes)));
+  assert.equal(p.notesHash, contentHash(r.contentSalt, r.notes));
   assert.ok(!JSON.stringify(p).includes("Ines"), "the proof holds no meeting content");
 
   // One changed request in the proof fails the signature line, which names it.
@@ -770,7 +796,7 @@ test("a long call that fails in one part stops with nothing saved; a stale key a
   assert.equal(stale.calls.filter((c) => c.startsWith("chat")).length, 5 + 6, "the first round's parts, then every request to the fresh key");
   assert.equal(r.proof.e2ee.modelKey, stale.summaryNodes[0].address);
   assert.deepEqual(failed(r.checks), []);
-  assert.deepEqual(failed(verifyProof(r.proof, null, r.notes)), ["on-chain", "matches"]);
+  assert.deepEqual(failed(verifyProof(r.proof, null, r.notes, undefined, r.contentSalt)), ["on-chain", "matches"]);
 });
 
 test("a part cut off at its cap stops the long call in plain words", async () => {
@@ -930,7 +956,7 @@ test("the audio is uploaded only to the gateway's attested TLS key, and the proo
   assert.equal(tls?.label, "Gateway's TLS key is in its quote");
   const gw = r.proof.evidence.find((e) => e.scope === "gateway");
   assert.equal(gw?.tlsCertFingerprint, GATEWAY_TLS);
-  assert.deepEqual(failed(verifyProof(r.proof, null, r.notes)), ["on-chain", "matches"]);
+  assert.deepEqual(failed(verifyProof(r.proof, null, r.notes, undefined, r.contentSalt)), ["on-chain", "matches"]);
 });
 
 test("a TLS key the gateway sends but doesn't bind in its quote stops everything before any audio leaves", async () => {
@@ -984,7 +1010,7 @@ test("after a long transcription the summary model is attested again and the not
   assert.deepEqual(summaryEvidence.map((e) => e.nonce), [r.proof.attestationNonce.summary], "the proof records the attestation used");
   assert.notEqual(r.proof.attestationNonce.summary, r.proof.evidence.find((e) => e.scope === "gateway")?.nonce);
   assert.deepEqual(failed(r.checks), []);
-  assert.deepEqual(failed(verifyProof(r.proof, null, r.notes)), ["on-chain", "matches"]);
+  assert.deepEqual(failed(verifyProof(r.proof, null, r.notes, undefined, r.contentSalt)), ["on-chain", "matches"]);
 });
 
 test("the notes' signature must be the model TEE's own: a gateway signature or one of unstated kind isn't verified", async () => {

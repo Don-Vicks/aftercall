@@ -31,6 +31,14 @@ export const sha256Hex = (data: Uint8Array | string) => bytesToHex(sha256(typeof
  * is 32 random bytes kept only in notes.json, so the hash in a public proof link can't
  * be used to guess short notes ("Fix before demo") by trying likely phrases.
  */
+/**
+ * `transcriptHash` and `notesHash`: sha256 of the JSON, after the salt when the bundle
+ * is `contentSalted`. A plain sha256 without a salt, as bundles made before it have.
+ */
+export function contentHash(saltHex: string | undefined, value: unknown): string {
+  return saltHex === undefined ? sha256Hex(utf8ToBytes(JSON.stringify(value))) : yourNotesHash(saltHex, JSON.stringify(value));
+}
+
 export function yourNotesHash(saltHex: string, notes: string): string {
   const salt = hexToBytes(saltHex);
   const text = utf8ToBytes(notes);

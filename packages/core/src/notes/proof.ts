@@ -3,7 +3,7 @@ import { hasFullChecks, type ProofBundle, type ProofBundleV2, type ProofBundleV3
 import type { SignatureResponse } from "../tee/checks.ts";
 import type { NoticeLog } from "../meeting.ts";
 import { isNetwork, type Network } from "../network.ts";
-import { recoverPersonalSign, sha256Hex, yourNotesHash } from "./verify.ts";
+import { contentHash, recoverPersonalSign, sha256Hex, yourNotesHash } from "./verify.ts";
 import { bindsIdentity, expectedMrConfig, signatureKind, signedParts, signerOf, strip0x, type TeeCheck } from "../tee/checks.ts";
 import type { TeeEvidence } from "../tee/attest.ts";
 import { decodeJwt, jwtKid, verifyNrasJwt, type Jwks } from "../tee/nvidia.ts";
@@ -80,13 +80,14 @@ export interface ShownYourNotes {
  * Verify sheet opens. The app also passes the notes it shows, to prove they are
  * the ones that were signed, and your notes with their salt, to prove they are the
  * ones the model was given. Without the salt (the public page) your notes aren't checked.
+ * For a `contentSalted` bundle, the notes check also needs `contentSalt` from notes.json.
  *
  * For a v2 bundle this re-checks the signature and that the signer is bound in
  * the report data recorded from a verified quote. It can't re-verify the quotes
  * (they aren't in the bundle, and Intel's collateral service doesn't allow
  * browser requests); the app's own checks are in `bundle.checks`.
  */
-export function verifyProof(bundle: ProofBundle, onChain: OnChainProof | null, shownNotes?: unknown, yourNotes?: ShownYourNotes): Check[] {
+export function verifyProof(bundle: ProofBundle, onChain: OnChainProof | null, shownNotes?: unknown, yourNotes?: ShownYourNotes, contentSalt?: string): Check[] {
   const hash = proofHash(bundle);
   const checks: Check[] = [
     {
@@ -107,18 +108,19 @@ export function verifyProof(bundle: ProofBundle, onChain: OnChainProof | null, s
     confidentialCheck(bundle),
   ];
 
-  if (shownNotes !== undefined) {
-    const same = sha256Hex(utf8ToBytes(JSON.stringify(shownNotes))) === bundle.notesHash;
-    checks.push({
-      id: "unchanged",
-      label: "Notes unchanged since signing",
-      ok: same,
-      detail: same ? "The notes shown are the ones the model returned" : "The notes were changed after signing",
-    });
-  }
+  if (shownNotes !== undefined) checks.push(unchangedCheck(bundle, shownNotes, contentSalt));
   const yours = yourNotes ? yourNotesCheck(bundle, yourNotes) : null;
   if (yours) checks.push(yours);
   return checks;
+}
+
+/** "Notes unchanged since signing": the notes shown hash (salted, for a `contentSalted` bundle) to the bundle's `notesHash`. */
+function unchangedCheck(bundle: ProofBundle, shownNotes: unknown, contentSalt: string | undefined): Check {
+  const label = "Notes unchanged since signing";
+  const salted = hasFullChecks(bundle) && bundle.contentSalted === true;
+  if (salted && !contentSalt) return { id: "unchanged", label, ok: false, detail: "The salt for the notes is missing from this Mac's copy" };
+  const same = contentHash(salted ? contentSalt : undefined, shownNotes) === bundle.notesHash;
+  return { id: "unchanged", label, ok: same, detail: same ? "The notes shown are the ones the model returned" : "The notes were changed after signing" };
 }
 
 /** "Private model": a model Aftercall uses, and (in full proofs) a verified TEE attestation of it and of Whisper. */

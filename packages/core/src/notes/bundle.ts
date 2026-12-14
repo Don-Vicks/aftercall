@@ -76,6 +76,14 @@ export interface ProofBundleV2 extends Omit<ProofBundleV1, "version"> {
    * exactly as before; their lines can't be shared.
    */
   lineTree?: LineTree;
+  /**
+   * Set when `transcriptHash` and `notesHash` are salted: `contentHash(contentSalt, …)`,
+   * with a random salt kept only in notes.json (encrypted on the Mac), never in the bundle.
+   * Without it, a short call's transcript or notes could be guessed and confirmed against
+   * the public proof. Bundles made before it lack the key, hash exactly as before, and
+   * keep their plain sha256 hashes.
+   */
+  contentSalted?: true;
 }
 
 export interface DroppedCounts {
