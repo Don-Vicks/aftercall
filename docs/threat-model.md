@@ -110,5 +110,6 @@ A voice on a call, or text a coding agent reads, can tell the model or an agent 
 ## Known limits
 
 - **A compromised macOS user account** can read what that user can, Keychain prompts aside.
+- **Files on disk without the Keychain:** something that can write to Aftercall's data folder but can't read the Keychain can delete or corrupt files, but can't read them, forge one, move one into another meeting, or put back plaintext once the app is in sealed-only mode (`at_rest.rs`). It can still put back an older copy of the same file sealed for the same place, such as yesterday's `notes.json`.
 - **The shared tester key** is one key for every tester. Only its own spend limit on NEAR AI caps it.
 - **The Mac app is an unsigned test build.**
