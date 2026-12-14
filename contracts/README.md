@@ -70,6 +70,17 @@ Every payment, escrow and proof also logs a [NEP-297](https://nomicon.io/Standar
 
 Both are code changes only: no stored record changes, so a plain redeploy over the testnet contract keeps everything, like the Handshake upgrade below. Until that redeploy, `wallet.aftercall.testnet` runs the code without them.
 
+## Reproducible build
+
+`Cargo.toml` pins the build image (`sourcescan/cargo-near:0.22.0-rust-1.98.1`, by digest), so anyone can rebuild the contract and get the same bytes:
+
+```bash
+cd contracts/agent-wallet && cargo near build reproducible-wasm   # needs Docker
+python3 ../scripts/code-hash.py ../target/near/agent_wallet/agent_wallet.wasm
+```
+
+The second line prints the NEAR code hash to compare with `code_hash` from `view_account` on the deployed contract. CI's `contract-repro` job does the same build on every push, writes the hash to the run summary and keeps the wasm as an artifact. Deploying that wasm (rather than a `non-reproducible-wasm` build from a Mac) is what lets anyone match the deployed hash.
+
 ## Upgrade testnet in place (Handshake)
 
 Until 7 Nov `wallet.aftercall.testnet` ran the code from before Handshake (sha256 `1fa7d6cb…`, the same bytes as `agent-wallet/tests/fixtures/agent_wallet_6184cac.wasm`). Handshake adds no field to the contract's root state or to any stored record: escrows and payment links live in new maps (`StorageKey::Escrows`, `StorageKey::PaymentProofs`, appended), and `pay`'s new `meeting_id` argument is optional. So a plain redeploy keeps everything, with no migration call; the sandbox test `upgrade_from_the_code_before_handshake_keeps_state_and_adds_escrows` does exactly this. Done on testnet on 7 Nov ([`BQXQAhui…`](https://testnet.nearblocks.io/txns/BQXQAhui6ixc2B7QacSoSyw6MWqUvgkGvyfSUfCzYpoq)), every record kept; the deployed code hash is now `Cc3mNqSrQeq1Aty91x9iCX521vD55SpJcFA8FEdBgYWm`, which `cargo near build non-reproducible-wasm` gives from this folder on the developer's Mac (cargo-near 0.22.0, rustc 1.98.1). That build embeds the build machine's file paths, so on another machine it gives a different hash; a reproducible (Docker) build is the way to let anyone match it. For the record, the steps; Victor signs, the contract account's full-access key is in his keychain:

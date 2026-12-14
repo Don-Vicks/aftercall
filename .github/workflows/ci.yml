@@ -52,6 +52,27 @@ jobs:
       - run: cargo test --manifest-path ../crates/near-tx/Cargo.toml
       - run: cargo test -p agent-wallet --test sandbox -- --test-threads=1
 
+  contract-repro:
+    name: Agent-wallet contract (reproducible build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: contracts/agent-wallet
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install cargo-near
+        run: curl --proto '=https' --tlsv1.2 -LsSf https://github.com/near/cargo-near/releases/latest/download/cargo-near-installer.sh | sh
+      - name: Build in the pinned Docker image (Cargo.toml, reproducible_build)
+        run: cargo near build reproducible-wasm
+      - name: Code hash (compare with the deployed contract's code_hash)
+        run: |
+          WASM=../target/near/agent_wallet/agent_wallet.wasm
+          echo "code_hash: \`$(python3 ../scripts/code-hash.py "$WASM")\`" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: agent_wallet-reproducible
+          path: contracts/target/near/agent_wallet/
+
   recorder:
     name: Desktop recorder (macOS)
     runs-on: macos-15
