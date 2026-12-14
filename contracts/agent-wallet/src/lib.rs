@@ -54,6 +54,22 @@ const MAX_MEMO: usize = 256;
 /// one-byte collection prefixes or near-sdk's `STATE` key.
 const STATS_KEY: &[u8] = b"stats";
 
+/// NEP-297 event standard name and version, for indexers.
+const EVENT_STANDARD: &str = "aftercall";
+const EVENT_VERSION: &str = "1.0.0";
+
+/// Logs a NEP-297 event (`EVENT_JSON:{...}`), so indexers can follow every payment, escrow
+/// and proof without parsing the plain logs. The plain logs stay, unchanged, beside them.
+fn emit(event: &str, data: near_sdk::serde_json::Value) {
+    let body = near_sdk::serde_json::json!({ "standard": EVENT_STANDARD, "version": EVENT_VERSION, "event": event, "data": [data] });
+    env::log_str(&format!("EVENT_JSON:{body}"));
+}
+
+/// A proof hash is a SHA-256 in lowercase hex, as `proofHash` in the app makes it.
+fn is_proof_hash(h: &str) -> bool {
+    h.len() == 64 && h.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
 /// storage_deposit, then the callback that sends (ft_transfer + its callback).
 const MIN_GAS_FOR_CROSS_CHAIN: Gas = Gas::from_tgas(70);
 const GAS_FOR_STORAGE_DEPOSIT: Gas = Gas::from_tgas(10);
@@ -529,6 +545,7 @@ impl AgentWallet {
         let day = w.day;
         self.mark_paid(&owner, &followup_id);
         bump(|s| s.payments += 1);
+        emit("pending_approved", near_sdk::serde_json::json!({ "owner": owner, "payee": payment.payee, "amount": payment.amount, "followup_id": followup_id }));
         self.transfer(owner, payment.payee, payment.amount, payment.memo, followup_id, day);
     }
 
@@ -538,6 +555,7 @@ impl AgentWallet {
         assert_one_yocto();
         let owner = env::predecessor_account_id();
         self.take_pending(&owner, &followup_id);
+        emit("pending_cancelled", near_sdk::serde_json::json!({ "owner": owner, "followup_id": followup_id }));
         // Nothing was paid, so the payment has no meeting to point to.
         self.with_storage(&owner, |_| {
             let mut links = payment_proofs();
@@ -565,6 +583,7 @@ impl AgentWallet {
         w.pending_count -= 1;
         e.day = w.day;
         e.state = EscrowState::Open;
+        emit("escrow_approved", near_sdk::serde_json::json!({ "owner": owner, "escrow_id": key.1, "amount": e.amount }));
         put_escrow(key, e);
     }
 
@@ -588,6 +607,7 @@ impl AgentWallet {
             _ => env::panic_str("ESCROW_CLOSED"),
         }
         e.state = EscrowState::Cancelled;
+        emit("escrow_cancelled", near_sdk::serde_json::json!({ "owner": owner, "escrow_id": key.1 }));
         put_escrow(key, e);
     }
 
@@ -628,6 +648,7 @@ impl AgentWallet {
             w.pending_count += 1;
             let reason = if over_payment_cap { "OVER_PAYMENT_CAP" } else { "OVER_CAP" };
             let left = U128(w.daily_cap.0.saturating_sub(w.spent_today.0));
+            let key_id = followup_id.clone();
             let key = (owner.clone(), followup_id);
             require!(self.pending.get(&key).is_none(), "ALREADY_PENDING");
             self.with_storage(&owner, |this| {
@@ -640,6 +661,7 @@ impl AgentWallet {
                 this.pending.flush();
             });
             bump(|s| s.parked += 1);
+            emit("payment_parked", near_sdk::serde_json::json!({ "owner": owner, "followup_id": key_id, "reason": reason }));
             return PayResult { status: "blocked".into(), reason: Some(reason.into()), left_today: left, cross_chain_left_today: None };
         }
 
@@ -651,6 +673,7 @@ impl AgentWallet {
         self.mark_paid(&owner, &followup_id);
         self.store_link(&owner, &followup_id, link);
         bump(|s| s.payments += 1);
+        emit("payment_sent", near_sdk::serde_json::json!({ "owner": owner, "payee": payee, "amount": amount, "followup_id": followup_id }));
         self.transfer(owner, payee, amount, memo, followup_id, day);
         PayResult { status: "sending".into(), reason: None, left_today: left, cross_chain_left_today: None }
     }
@@ -711,6 +734,7 @@ impl AgentWallet {
             bump(|s| s.parked += 1);
         }
         env::log_str(&format!("ESCROW_OPENED owner={owner} escrow_id={escrow_id}"));
+        emit("escrow_opened", near_sdk::serde_json::json!({ "owner": owner, "escrow_id": escrow_id, "state": state }));
         EscrowResult { state, reason, left_today: left }
     }
 
@@ -758,6 +782,7 @@ impl AgentWallet {
         e.state = EscrowState::Confirmed;
         e.confirmed_at = U64(env::block_timestamp());
         env::log_str(&format!("ESCROW_CONFIRMED owner={owner} escrow_id={}", key.1));
+        emit("escrow_confirmed", near_sdk::serde_json::json!({ "owner": owner, "escrow_id": key.1 }));
         let release_now = !e.has_condition && self.wallets.get(&owner).is_some_and(|w| !w.paused) && self.is_listed(&owner, &e.payee);
         if release_now {
             self.release(owner, key.1, e);
@@ -778,6 +803,7 @@ impl AgentWallet {
         require!(matches!(e.state, EscrowState::Open | EscrowState::Confirmed), "ESCROW_CLOSED");
         self.give_back(&owner, &e);
         e.state = EscrowState::Returned;
+        emit("escrow_returned", near_sdk::serde_json::json!({ "owner": owner, "escrow_id": key.1, "payee": e.payee }));
         put_escrow(key, e);
     }
 
@@ -785,6 +811,8 @@ impl AgentWallet {
     pub fn record_proof(&mut self, meeting_id: String, proof_hash: String, model: String) {
         let owner = env::predecessor_account_id();
         require!(meeting_id.len() <= 64 && proof_hash.len() <= 128 && model.len() <= 64, "TOO_LONG");
+        require!(is_proof_hash(&proof_hash), "BAD_PROOF_HASH");
+        emit("proof_recorded", near_sdk::serde_json::json!({ "owner": owner, "meeting_id": meeting_id, "proof_hash": proof_hash, "model": model }));
         let key = (owner.clone(), meeting_id);
         require!(self.proofs.get(&key).is_none(), "PROOF_EXISTS");
         let proof = Proof { proof_hash, model, recorded_at: U64(env::block_timestamp()) };
@@ -874,6 +902,7 @@ impl AgentWallet {
             }
         }
         env::log_str(&format!("ESCROW_RELEASE_FAILED owner={owner} escrow_id={escrow_id}"));
+        emit("escrow_release_failed", near_sdk::serde_json::json!({ "owner": owner, "escrow_id": escrow_id }));
         false
     }
 
@@ -892,6 +921,7 @@ impl AgentWallet {
             w.balance = U128(w.balance.0 + amount.0);
         }
         env::log_str(&format!("WITHDRAW_FAILED owner={owner} refunded={}", amount.0));
+        emit("withdraw_failed", near_sdk::serde_json::json!({ "owner": owner, "refunded": amount }));
         false
     }
 
@@ -1019,7 +1049,7 @@ impl AgentWallet {
         let day = w.day;
 
         let record = CrossChainPayment {
-            payee,
+            payee: payee.clone(),
             amount,
             chain: destination.chain,
             address: destination.address,
@@ -1041,6 +1071,7 @@ impl AgentWallet {
         });
         bump(|s| s.payments += 1);
         env::log_str(&format!("CROSS_CHAIN_PAY owner={owner} followup_id={followup_id} deposit_address={}", route.deposit_address));
+        emit("cross_chain_payment_sent", near_sdk::serde_json::json!({ "owner": owner, "payee": payee, "amount": amount, "followup_id": followup_id, "deposit_address": route.deposit_address }));
 
         let _ = ext_ft::ext(self.usdc.clone())
             .with_attached_deposit(DEPOSIT_ADDRESS_REGISTRATION)
@@ -1108,6 +1139,7 @@ impl AgentWallet {
             }
         });
         env::log_str(&format!("PAYMENT_FAILED owner={owner} followup_id={followup_id} refunded={}", amount.0));
+        emit("payment_failed", near_sdk::serde_json::json!({ "owner": owner, "followup_id": followup_id, "refunded": amount }));
     }
 
     /// The owner's proof for `meeting_id`, as recorded. Panics with `PROOF_NOT_FOUND` if there is none.
@@ -1146,6 +1178,7 @@ impl AgentWallet {
         put_escrow((owner.clone(), escrow_id.clone()), e);
         bump(|s| s.payments += 1);
         env::log_str(&format!("ESCROW_RELEASED owner={owner} escrow_id={escrow_id}"));
+        emit("escrow_released", near_sdk::serde_json::json!({ "owner": owner, "escrow_id": escrow_id, "payee": payee, "amount": amount }));
         let _ = ext_ft::ext(self.usdc.clone())
             .with_attached_deposit(NearToken::from_yoctonear(1))
             .with_static_gas(GAS_FOR_FT_TRANSFER)
@@ -1493,6 +1526,39 @@ mod tests {
     }
 
     #[test]
+    fn a_proof_hash_must_be_64_lowercase_hex() {
+        let (mut c, owner, _) = funded(10);
+        testing_env!(ctx(owner.clone(), NearToken::from_yoctonear(0), 10));
+        for bad in ["ab".repeat(31), "ab".repeat(33), "AB".repeat(32), "zz".repeat(32), "a".repeat(128)] {
+            assert!(panic_text(|| c.record_proof("m-1".into(), bad.clone(), "m".into())).contains("BAD_PROOF_HASH"), "{bad}");
+        }
+        c.record_proof("m-1".into(), "0123456789abcdef".repeat(4), "m".into());
+        assert!(c.get_proof(owner, "m-1".into()).is_some());
+    }
+
+    #[test]
+    fn payments_and_proofs_log_nep297_events() {
+        let (mut c, owner, payee) = funded(10);
+        testing_env!(ctx(owner.clone(), NearToken::from_yoctonear(0), 10));
+        c.record_proof("m-1".into(), "ab".repeat(32), "Qwen/Qwen3.8-27B".into());
+        c.pay(payee.clone(), U128(USDC), None, "f-1".into(), None, None);
+        let events: Vec<near_sdk::serde_json::Value> = near_sdk::test_utils::get_logs()
+            .iter()
+            .filter_map(|l| l.strip_prefix("EVENT_JSON:"))
+            .map(|j| near_sdk::serde_json::from_str(j).unwrap())
+            .collect();
+        let names: Vec<&str> = events.iter().map(|e| e["event"].as_str().unwrap()).collect();
+        assert_eq!(names, ["proof_recorded", "payment_sent"]);
+        for e in &events {
+            assert_eq!(e["standard"], "aftercall");
+            assert_eq!(e["version"], "1.0.0");
+        }
+        assert_eq!(events[1]["data"][0]["payee"], payee.to_string());
+        assert_eq!(events[1]["data"][0]["amount"], USDC.to_string());
+        assert_eq!(events[1]["data"][0]["followup_id"], "f-1");
+    }
+
+    #[test]
     fn stats_count_wallets_proofs_payments_and_parked() {
         let (mut c, owner, payee) = funded(10);
         assert_eq!(c.get_stats(), Stats { wallets: 1, ..Stats::default() });
@@ -1670,14 +1736,14 @@ mod tests {
 
         // Out of credit: a proof, a parked payment and a paid mark all need storage.
         testing_env!(ctx(owner.clone(), NearToken::from_yoctonear(0), 10));
-        assert!(panic_text(|| c.record_proof("m-1".into(), "a".repeat(128), "m".repeat(64))).contains("STORAGE_CREDIT_LOW"));
+        assert!(panic_text(|| c.record_proof("m-1".into(), "a".repeat(64), "m".repeat(64))).contains("STORAGE_CREDIT_LOW"));
         assert!(panic_text(|| { c.pay(payee.clone(), U128(500 * USDC), Some("x".repeat(200)), "big".into(), None, None); }).contains("STORAGE_CREDIT_LOW"));
 
         // Topped up from the owner's wallet (a function-call key can't attach NEAR): it works again.
         testing_env!(ctx(owner.clone(), NearToken::from_millinear(10), 10));
         assert_eq!(c.add_storage_credit().0, keep + NearToken::from_millinear(10).as_yoctonear());
         testing_env!(ctx(owner.clone(), NearToken::from_yoctonear(0), 10));
-        c.record_proof("m-2".into(), "a".repeat(128), "m".repeat(64));
+        c.record_proof("m-2".into(), "a".repeat(64), "m".repeat(64));
         assert!(c.get_proof(owner.clone(), "m-2".into()).is_some());
 
         // Withdrawing all of it leaves nothing, and more than that is refused.

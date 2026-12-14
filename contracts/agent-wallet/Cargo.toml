@@ -3,6 +3,16 @@ name = "agent-wallet"
 version = "0.1.0"
 edition = "2021"
 description = "Aftercall agent wallet: USDC the app may pay out only within limits the owner sets"
+repository = "https://github.com/Don-Vicks/aftercall"
+
+# `cargo near build reproducible-wasm` builds in this pinned Docker image (cargo-near 0.22.0,
+# rustc 1.98.1, the versions the testnet build used), so anyone can rebuild the contract and
+# match the deployed code hash on any machine. CI does it on every push (`contract-repro`).
+[package.metadata.near.reproducible_build]
+image = "sourcescan/cargo-near:0.22.0-rust-1.98.1"
+image_digest = "sha256:90cf2abe31d75946d82f1c6eee70802332b4d499ac39c01a5c41f228000ecb8a"
+passed_env = []
+container_build_command = ["cargo", "near", "build", "non-reproducible-wasm", "--locked"]
 
 [lib]
 crate-type = ["cdylib", "rlib"]
