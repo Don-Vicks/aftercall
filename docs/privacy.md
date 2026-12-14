@@ -188,6 +188,13 @@ Off by default. While on, agents reach meetings only through the running app's o
 - Tested: `apps/backend/src/relay/relay.test.ts`: "nothing readable is stored: only hashes of the id and tokens, and the sealed boxes as posted", "unpairing, by either side, deletes the pairing, its snapshot and its actions", and, against Postgres, "the relay's tables have exactly the columns in the protocol".
 - Honest limits: the backend sees when each side calls, the boxes' padded sizes and the callers' IP addresses (TLS ends at the backend), and it could hold back or delay boxes; the phone then says your Mac is offline, and nothing runs. The per-IP limit reads `x-vercel-forwarded-for`, then `x-real-ip`, which Vercel sets from the connection, and only without them the first `x-forwarded-for` address (`apps/backend/src/clientIp.ts`); run anywhere without a proxy that sets these, a caller can set them too.
 
+### Gas-free confirming: nothing kept
+
+- When a payee confirms a deal or gives the money back from a wallet that can sign delegate actions, the deal page sends the signed call to the backend (`POST /sponsor`, `apps/web/app/deal/DealClient.tsx`). Aftercall's relayer account then sends it to NEAR and pays the gas and the 1 yoctoNEAR (`apps/backend/src/sponsor/sponsor.service.ts`).
+- What it sees: the signed call. That is the payee's account and public key, the owner's account, the escrow id, the terms hash and the payee's IP address. The terms themselves stay in the link's #fragment, which never reaches a server. All of the signed call goes on NEAR anyway, publicly, when it's sent.
+- Stored: nothing but the daily counts, under hashed keys like the other limits: per payee account, per IP and in all (`SPONSOR_DAILY`, `sponsor.service.ts`).
+- Tested: `apps/backend/src/sponsor/sponsor.test.ts`.
+
 ### Sign-in and stats
 
 - NEP-413 sign-in keeps a single-use nonce in memory until it is checked or expires (`apps/backend/src/auth/auth.service.ts:55`); sessions are signed tokens, not rows.
