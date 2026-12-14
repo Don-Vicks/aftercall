@@ -359,8 +359,6 @@ export interface ProcessResult {
   cost: CostEstimate;
 }
 
-const enc = new TextEncoder();
-
 /**
  * Everything that must pass before audio or text leaves the Mac. Throws in plain words
  * if not. Returns the verified summary node the transcript will be encrypted to.
