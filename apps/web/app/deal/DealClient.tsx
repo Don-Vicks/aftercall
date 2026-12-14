@@ -20,6 +20,30 @@ import { AppHeader, Avatar, Pill, Tick } from "../ui";
 import g from "../sign/sign.module.css";
 import { OTHER, WalletButton, choices, ensureConnector, type Choice, type Connector, type Wallet } from "../sign/wallets";
 
+/** Aftercall's backend, whose relayer pays the gas for a payee's confirm (apps/backend/src/sponsor). */
+const BACKEND = process.env.NEXT_PUBLIC_BACKEND_URL ?? "http://localhost:3001";
+
+/**
+ * Gas-free confirming (NEP-366): the wallet signs a delegate action, which costs nothing, and
+ * the backend's relayer sends it and pays. Returns null when the relayer is out for today or
+ * off, so the page falls back to the wallet sending it and paying the gas itself.
+ */
+async function sendSponsored(wallet: Wallet, account: string, network: DealTerms["network"], tx: WalletTransaction): Promise<{ txHash: string } | null> {
+  type Params = Parameters<Wallet["signDelegateActions"]>[0];
+  const { signedDelegateActions } = await wallet.signDelegateActions({
+    network,
+    signerId: account,
+    delegateActions: [{ receiverId: tx.receiverId, actions: tx.actions }] as Params["delegateActions"],
+  });
+  const signedDelegate = signedDelegateActions[0];
+  if (!signedDelegate) throw new Error("The wallet didn't return a signature.");
+  const res = await fetch(`${BACKEND}/sponsor`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ signedDelegate }) });
+  if (res.status === 429 || res.status === 503) return null;
+  const body = (await res.json().catch(() => ({}))) as { txHash?: string; message?: string };
+  if (!res.ok || !body.txHash) throw new Error(body.message ?? `Aftercall's relayer answered ${res.status}.`);
+  return { txHash: body.txHash };
+}
+
 type Chain = { kind: "loading" } | { kind: "read"; escrow: EscrowView | null; checks: DealCheck[] } | { kind: "error"; message: string };
 
 type Step =
@@ -41,6 +65,8 @@ export function DealClient() {
   const [chain, setChain] = useState<Chain>({ kind: "loading" });
   const [step, setStep] = useState<Step>({ kind: "ready" });
   const [wallets, setWallets] = useState<Choice[]>([]);
+  // Whether the backend's relayer pays the gas for this deal's contract.
+  const [gasFree, setGasFree] = useState(false);
   const connector = useRef<Promise<Connector> | null>(null);
 
   useEffect(() => {
@@ -63,6 +89,16 @@ export function DealClient() {
   useEffect(() => {
     if (terms && terms !== "bad") read(terms);
   }, [terms, read]);
+
+  useEffect(() => {
+    if (!terms || terms === "bad") return;
+    fetch(`${BACKEND}/sponsor`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((info: { enabled?: boolean; network?: string; contract?: string } | null) =>
+        setGasFree(!!info?.enabled && info.network === terms.network && info.contract === terms.contract),
+      )
+      .catch(() => setGasFree(false));
+  }, [terms]);
 
   useEffect(() => {
     if (!terms || terms === "bad") return;
@@ -120,6 +156,14 @@ export function DealClient() {
       // Only the account the escrow pays can confirm; the contract refuses anyone else too.
       if (account !== t.payee) return setStep({ kind: "wrong-account", account });
       setStep({ kind: "signing", via: choice?.id ?? OTHER });
+      if (gasFree && wallet.manifest.features?.signDelegateActions) {
+        const sent = await sendSponsored(wallet, account, t.network, tx);
+        if (sent) {
+          setStep({ kind: "done", txHash: sent.txHash, what });
+          await read(t);
+          return;
+        }
+      }
       type Params = Parameters<Wallet["signAndSendTransactions"]>[0];
       const outcomes = (await wallet.signAndSendTransactions({ network: t.network, signerId: account, transactions: [tx] as Params["transactions"] })) as {
         status?: unknown;
@@ -296,6 +340,7 @@ export function DealClient() {
                   <span>
                     Your wallet will ask you to call <Mono>confirm_escrow</Mono> on <Mono>{t.contract}</Mono> with 1 yoctoNEAR attached. That proves it&apos;s you, not an app
                     acting for you.
+                    {gasFree && " If your wallet can sign it for someone else to send, Aftercall sends it and pays the gas and the yoctoNEAR, so you don't need any NEAR."}
                   </span>
                   <details className="why">
                     <summary>Call it off?</summary>
