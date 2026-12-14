@@ -47,9 +47,28 @@ cargo test -p agent-wallet --lib                                  # unit tests
 cargo test -p agent-wallet --test sandbox -- --test-threads=1     # local NEAR node; needs cargo-near and the wasm32 target
 ```
 
-69 tests: 43 unit, 26 sandbox. The sandbox tests deploy the contract with `mock-ft`, a USDC-like token with two test switches (a Circle-style blocklist, and a raised minimum storage deposit), and cover deposits, the caps, parking and approving or declining payments, the limited key's limits, refunds on a failed transfer and a failed withdrawal, the private callbacks and `new`, proof storage, storage credit running out and being topped up, the public counts, a locked contract (below), and cross-chain payouts (off until the cross-chain cap is set, sent to the deposit address within the caps, refunded when the registration or the transfer fails at exactly 70 TGas, refused for unlisted or not-opted-in payees, while paused, or for another caller), escrows (opened within a cap, parked over one and approved by the owner's wallet, confirmed only by the payee and only for the terms they saw, released once by the app's key or the wallet and counted against the caps once, cancelled before but not after the payee confirms, given back by the payee, paid on confirmation without a condition, a bounced release kept confirmed, the proof hash stored, a key from before escrows refused them and updated in one transaction), and an upgrade in place from the code before escrows (`tests/fixtures/agent_wallet_6184cac.wasm`, the code `wallet.aftercall.testnet` ran until 7 Nov) that keeps every record. The unit tests add the audit's findings as regressions (a stolen key's cross-chain payment, storage charged for paid marks and the wallet record, a refund after midnight, a failed withdrawal next to a `withdraw-…` follow-up id, the registration fee, string timestamps, the memo cap, the gas floors). A refund landing after midnight is unit-tested only: a sandbox can't put a UTC day between a transfer and its callback.
+71 tests: 45 unit, 26 sandbox. The sandbox tests deploy the contract with `mock-ft`, a USDC-like token with two test switches (a Circle-style blocklist, and a raised minimum storage deposit), and cover deposits, the caps, parking and approving or declining payments, the limited key's limits, refunds on a failed transfer and a failed withdrawal, the private callbacks and `new`, proof storage, storage credit running out and being topped up, the public counts, a locked contract (below), and cross-chain payouts (off until the cross-chain cap is set, sent to the deposit address within the caps, refunded when the registration or the transfer fails at exactly 70 TGas, refused for unlisted or not-opted-in payees, while paused, or for another caller), escrows (opened within a cap, parked over one and approved by the owner's wallet, confirmed only by the payee and only for the terms they saw, released once by the app's key or the wallet and counted against the caps once, cancelled before but not after the payee confirms, given back by the payee, paid on confirmation without a condition, a bounced release kept confirmed, the proof hash stored, a key from before escrows refused them and updated in one transaction), and an upgrade in place from the code before escrows (`tests/fixtures/agent_wallet_6184cac.wasm`, the code `wallet.aftercall.testnet` ran until 7 Nov) that keeps every record. The unit tests add the audit's findings as regressions (a stolen key's cross-chain payment, storage charged for paid marks and the wallet record, a refund after midnight, a failed withdrawal next to a `withdraw-…` follow-up id, the registration fee, string timestamps, the memo cap, the gas floors). A refund landing after midnight is unit-tested only: a sandbox can't put a UTC day between a transfer and its callback.
 
 One sandbox test drives the contract through `crates/near-tx`, the desktop app's own signer, over the node's JSON-RPC: the app's limited key records a proof, is refused a duplicate, pays a listed payee with the payment linked to the proof, opens and releases an escrow, and can't change a rule.
+
+## Events (NEP-297)
+
+Every payment, escrow and proof also logs a [NEP-297](https://nomicon.io/Standards/EventsFormat) event, `EVENT_JSON:{"standard":"aftercall","version":"1.0.0","event":…,"data":[…]}`, so an indexer can follow them without parsing the plain logs (which stay, unchanged, beside them):
+
+| Event | When | Data |
+| --- | --- | --- |
+| `proof_recorded` | `record_proof` | `owner`, `meeting_id`, `proof_hash`, `model` |
+| `payment_sent` | `pay` within the caps | `owner`, `payee`, `amount`, `followup_id` |
+| `payment_parked` | `pay` over a cap | `owner`, `followup_id`, `reason` |
+| `pending_approved` / `pending_cancelled` | the owner's wallet decides a parked payment | `owner`, `followup_id` (+ `payee`, `amount` when approved) |
+| `payment_failed` | a transfer bounced and was refunded | `owner`, `followup_id`, `refunded` |
+| `cross_chain_payment_sent` | `pay` with a cross-chain route | `owner`, `payee`, `amount`, `followup_id`, `deposit_address` |
+| `escrow_opened` / `escrow_approved` / `escrow_confirmed` / `escrow_released` / `escrow_cancelled` / `escrow_returned` / `escrow_release_failed` | each escrow step | `owner`, `escrow_id` (+ `state`, `payee`, `amount` where they apply) |
+| `withdraw_failed` | a withdrawal bounced and was put back | `owner`, `refunded` |
+
+`record_proof` also refuses a `proof_hash` that isn't 64 lowercase hex characters (`BAD_PROOF_HASH`): the app's `proofHash` is always a SHA-256 in that form.
+
+Both are code changes only: no stored record changes, so a plain redeploy over the testnet contract keeps everything, like the Handshake upgrade below. Until that redeploy, `wallet.aftercall.testnet` runs the code without them.
 
 ## Upgrade testnet in place (Handshake)
 
