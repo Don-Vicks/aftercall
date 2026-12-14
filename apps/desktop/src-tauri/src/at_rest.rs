@@ -7,14 +7,17 @@
 //! XChaCha20-Poly1305 behind a small versioned header:
 //!
 //! ```text
-//! sealed file:  "ACREST" | version 1 | kind 1 (blob) | nonce (24) | ciphertext+tag
-//! audio chunk:  "ACREST" | version 1 | kind 2 (audio) | stream id (16) | sample rate (u32 LE)
+//! sealed file:  "ACREST" | version 2 | kind 1 (blob) | nonce (24) | ciphertext+tag
+//! audio chunk:  "ACREST" | version 2 | kind 2 (audio) | stream id (16) | sample rate (u32 LE)
 //!               then frames: ciphertext length (u32 LE) | nonce (24) | ciphertext+tag
 //! ```
 //!
-//! The header is the associated data of a blob. An audio frame's associated data is
-//! the chunk header plus the frame's index, so frames can't be reordered or moved
-//! between chunks. Audio frames hold about one second of 16-bit PCM each and are
+//! A blob's associated data is its header plus the file's place ([`binding`]: the meeting's
+//! folder and the file's name, such as `1700000000/notes.json`, or just `projects.json`).
+//! An audio frame's is the chunk header, the frame's index and the chunk's place. So a
+//! sealed file can't be moved to another meeting or swapped with another file, and frames
+//! can't be reordered or moved between chunks: each fails to open. Version 1 files, from
+//! before this, didn't bind the place. Audio frames hold about one second of 16-bit PCM each and are
 //! appended as the recorder goes, so a crash loses at most the last second and no
 //! plaintext audio is ever written to disk. A cut-short chunk (a crash) is read up to
 //! its last whole frame; dropped trailing frames are therefore not detected.
@@ -22,8 +25,11 @@
 //! Chunks keep their `mic-000.wav` names so the rest of the app is unchanged, but
 //! their bytes are not a WAV file; [`read_audio`] rebuilds the WAV in memory.
 //!
-//! Files written by earlier versions (plaintext JSON, RIFF WAV) are still read, and
-//! [`migrate`] seals them at startup; any save also writes them sealed.
+//! Files written by earlier versions (plaintext JSON, RIFF WAV, version 1) are read until
+//! [`migrate`] has sealed every one of them at startup as version 2 without an error. Then
+//! it records "sealed only" in the Keychain (account `sealed-only`), and from then on a
+//! plaintext or version 1 file is refused, never read: someone who can write to the disk
+//! but not the Keychain can't plant notes in plaintext, or an older file, for the app to show.
 //!
 //! Limits: the key sits in the user's login Keychain, so the user's own unlocked
 //! session, or software running as the user that is allowed into the Keychain, can
@@ -45,7 +51,9 @@ use zeroize::Zeroizing;
 pub type Key = Zeroizing<[u8; 32]>;
 
 const MAGIC: &[u8] = b"ACREST";
-const VERSION: u8 = 1;
+/// Version 2 binds each file to its place; version 1 (earlier versions) didn't.
+const VERSION: u8 = 2;
+const VERSION_UNBOUND: u8 = 1;
 const KIND_BLOB: u8 = 1;
 const KIND_AUDIO: u8 = 2;
 const HEADER_LEN: usize = MAGIC.len() + 2;
@@ -60,6 +68,10 @@ const MAX_FRAME: usize = 1 << 20;
 
 const KEYCHAIN_SERVICE: &str = "dev.aftercall.app";
 const KEYCHAIN_ACCOUNT: &str = "data-key";
+const KEYCHAIN_SEALED_ONLY: &str = "sealed-only";
+
+/// The app's own sealed files in its data folder, beside `recordings/`.
+const SEALED_APP_FILES: [&str; 4] = ["projects.json", "agents.json", "agents-activity.json", "phone.json"];
 
 // ---------- the key ----------
 
@@ -117,6 +129,62 @@ pub fn forget_data_key() {
     }
 }
 
+// ---------- sealed only ----------
+
+static SEALED_ONLY: Mutex<Option<bool>> = Mutex::new(None);
+
+/// True once [`migrate`] sealed every file an earlier version left: plaintext and
+/// version 1 files are refused from then on. Kept in the Keychain, cached for the session.
+#[cfg(not(test))]
+pub fn sealed_only() -> bool {
+    let Ok(mut slot) = SEALED_ONLY.lock() else { return false };
+    if let Some(v) = *slot {
+        return v;
+    }
+    let on = keyring::Entry::new(KEYCHAIN_SERVICE, KEYCHAIN_SEALED_ONLY).and_then(|e| e.get_password()).is_ok_and(|v| v == "1");
+    *slot = Some(on);
+    on
+}
+
+#[cfg(not(test))]
+fn set_sealed_only() -> Result<(), String> {
+    keyring::Entry::new(KEYCHAIN_SERVICE, KEYCHAIN_SEALED_ONLY).and_then(|e| e.set_password("1")).map_err(|e| e.to_string())?;
+    if let Ok(mut slot) = SEALED_ONLY.lock() {
+        *slot = Some(true);
+    }
+    Ok(())
+}
+
+// Tests keep the switch per thread, so tests that read plaintext run beside one that turns it on.
+#[cfg(test)]
+thread_local!(static TEST_SEALED_ONLY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+
+#[cfg(test)]
+pub fn sealed_only() -> bool {
+    let _ = (&SEALED_ONLY, KEYCHAIN_SEALED_ONLY);
+    TEST_SEALED_ONLY.with(|c| c.get())
+}
+
+#[cfg(test)]
+fn set_sealed_only() -> Result<(), String> {
+    TEST_SEALED_ONLY.with(|c| c.set(true));
+    Ok(())
+}
+
+const REFUSED_PLAINTEXT: &str = "This file isn't encrypted. Aftercall seals every file it keeps, so it didn't write this one and won't read it.";
+const REFUSED_UNBOUND: &str = "This file is in an older encrypted format that Aftercall no longer reads.";
+
+/// A file's place, bound into its encryption: the path after `recordings/` (the meeting's
+/// folder and the file, such as `1700000000/notes.json`), or the file's name for the app's
+/// own files (`projects.json`).
+pub fn binding(path: &Path) -> String {
+    let parts: Vec<String> = path.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
+    match parts.iter().rposition(|p| p == "recordings") {
+        Some(i) if i + 1 < parts.len() => parts[i + 1..].join("/"),
+        _ => parts.last().cloned().unwrap_or_default(),
+    }
+}
+
 pub fn new_key() -> Result<Key, String> {
     let mut key = Key::default();
     getrandom::getrandom(key.as_mut()).map_err(|e| e.to_string())?;
@@ -124,9 +192,13 @@ pub fn new_key() -> Result<Key, String> {
 }
 
 fn header(kind: u8) -> [u8; HEADER_LEN] {
+    header_v(VERSION, kind)
+}
+
+fn header_v(version: u8, kind: u8) -> [u8; HEADER_LEN] {
     let mut h = [0u8; HEADER_LEN];
     h[..MAGIC.len()].copy_from_slice(MAGIC);
-    h[MAGIC.len()] = VERSION;
+    h[MAGIC.len()] = version;
     h[MAGIC.len() + 1] = kind;
     h
 }
@@ -142,23 +214,31 @@ pub fn is_sealed(bytes: &[u8]) -> bool {
     bytes.starts_with(MAGIC)
 }
 
-fn kind_of(bytes: &[u8]) -> Result<u8, String> {
+/// The file's (version, kind).
+fn kind_of(bytes: &[u8]) -> Result<(u8, u8), String> {
     if bytes.len() < HEADER_LEN || !is_sealed(bytes) {
         return Err("Not an Aftercall encrypted file".into());
     }
-    if bytes[MAGIC.len()] != VERSION {
+    let version = bytes[MAGIC.len()];
+    if version != VERSION && version != VERSION_UNBOUND {
         return Err("This file was written by a newer Aftercall. Update the app.".into());
     }
-    Ok(bytes[MAGIC.len() + 1])
+    Ok((version, bytes[MAGIC.len() + 1]))
+}
+
+/// Version 2's associated data: the header, then the file's place.
+fn bound_aad(h: &[u8], place: &str) -> Vec<u8> {
+    [h, place.as_bytes()].concat()
 }
 
 // ---------- blobs (JSON files) ----------
 
-pub fn seal(key: &Key, plaintext: &[u8]) -> Result<Vec<u8>, String> {
+/// Seals `plaintext` for the file at `place` ([`binding`]).
+pub fn seal(key: &Key, plaintext: &[u8], place: &str) -> Result<Vec<u8>, String> {
     let h = header(KIND_BLOB);
     let n = nonce()?;
     let sealed = XChaCha20Poly1305::new(key.as_ref().into())
-        .encrypt(XNonce::from_slice(&n), Payload { msg: plaintext, aad: &h })
+        .encrypt(XNonce::from_slice(&n), Payload { msg: plaintext, aad: &bound_aad(&h, place) })
         .map_err(|_| "Encryption failed".to_string())?;
     let mut out = Vec::with_capacity(HEADER_LEN + NONCE_LEN + sealed.len());
     out.extend_from_slice(&h);
@@ -167,26 +247,45 @@ pub fn seal(key: &Key, plaintext: &[u8]) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-pub fn open(key: &Key, bytes: &[u8]) -> Result<Zeroizing<Vec<u8>>, String> {
-    if kind_of(bytes)? != KIND_BLOB {
+/// Opens a file sealed for `place`. A version 1 file (no place) opens only while
+/// `legacy` is allowed: before [`migrate`] finished.
+fn open_at(key: &Key, bytes: &[u8], place: &str, legacy: bool) -> Result<Zeroizing<Vec<u8>>, String> {
+    let (version, kind) = kind_of(bytes)?;
+    if kind != KIND_BLOB {
         return Err("Not an encrypted Aftercall file".into());
+    }
+    if version == VERSION_UNBOUND && !legacy {
+        return Err(REFUSED_UNBOUND.into());
     }
     let (h, rest) = bytes.split_at(HEADER_LEN);
     if rest.len() < NONCE_LEN + TAG_LEN {
         return Err("This file is cut short".into());
     }
     let (n, sealed) = rest.split_at(NONCE_LEN);
+    let aad = if version == VERSION { bound_aad(h, place) } else { h.to_vec() };
     XChaCha20Poly1305::new(key.as_ref().into())
-        .decrypt(XNonce::from_slice(n), Payload { msg: sealed, aad: h })
+        .decrypt(XNonce::from_slice(n), Payload { msg: sealed, aad: &aad })
         .map(Zeroizing::new)
-        .map_err(|_| "This file can't be decrypted: it was changed, or sealed with another key".to_string())
+        .map_err(|_| "This file can't be decrypted: it was changed, moved from another meeting, or sealed with another key".to_string())
 }
 
-/// The bytes of a file this module manages: decrypted when sealed, as they are when
-/// written by an earlier version (plaintext).
+/// Opens a file sealed for `place`, under the current rules: version 1 only before
+/// "sealed only" is on.
+pub fn open(key: &Key, bytes: &[u8], place: &str) -> Result<Zeroizing<Vec<u8>>, String> {
+    open_at(key, bytes, place, !sealed_only())
+}
+
+/// The bytes of a file this module manages, decrypted. A plaintext file (an earlier
+/// version's) is returned as it is until "sealed only" is on, then refused.
 pub fn read_bytes(path: &Path) -> Result<Zeroizing<Vec<u8>>, String> {
     let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
-    if is_sealed(&bytes) { open(&data_key()?, &bytes) } else { Ok(Zeroizing::new(bytes)) }
+    if is_sealed(&bytes) {
+        open(&data_key()?, &bytes, &binding(path))
+    } else if sealed_only() {
+        Err(REFUSED_PLAINTEXT.into())
+    } else {
+        Ok(Zeroizing::new(bytes))
+    }
 }
 
 pub fn read_string(path: &Path) -> Result<String, String> {
@@ -200,7 +299,7 @@ pub fn read_json(path: &Path) -> Option<Value> {
 
 /// Seals `contents` and writes it atomically: a 0600 temp file next to `path`, renamed over it.
 pub fn write_bytes(path: &Path, contents: &[u8]) -> Result<(), String> {
-    let sealed = seal(&data_key()?, contents)?;
+    let sealed = seal(&data_key()?, contents, &binding(path))?;
     write_raw_atomic(path, &sealed)
 }
 
@@ -240,6 +339,7 @@ pub struct AudioWriter {
     file: std::fs::File,
     key: Key,
     prefix: [u8; AUDIO_HEADER_LEN],
+    place: String,
     index: u64,
     buf: Zeroizing<Vec<u8>>,
 }
@@ -252,7 +352,7 @@ impl AudioWriter {
         prefix[HEADER_LEN + STREAM_ID_LEN..].copy_from_slice(&sample_rate.to_le_bytes());
         let mut file = OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(path).map_err(|e| e.to_string())?;
         file.write_all(&prefix).map_err(|e| e.to_string())?;
-        Ok(Self { file, key: key.clone(), prefix, index: 0, buf: Zeroizing::new(Vec::with_capacity(FRAME_BYTES)) })
+        Ok(Self { file, key: key.clone(), prefix, place: binding(path), index: 0, buf: Zeroizing::new(Vec::with_capacity(FRAME_BYTES)) })
     }
 
     pub fn write_sample(&mut self, s: i16) -> Result<(), String> {
@@ -265,7 +365,7 @@ impl AudioWriter {
             return Ok(());
         }
         let n = nonce()?;
-        let aad = frame_aad(&self.prefix, self.index);
+        let aad = frame_aad(&self.prefix, self.index, &self.place);
         let sealed = XChaCha20Poly1305::new(self.key.as_ref().into())
             .encrypt(XNonce::from_slice(&n), Payload { msg: &self.buf, aad: &aad })
             .map_err(|_| "Encryption failed".to_string())?;
@@ -286,10 +386,15 @@ impl AudioWriter {
     }
 }
 
-fn frame_aad(prefix: &[u8; AUDIO_HEADER_LEN], index: u64) -> [u8; AUDIO_HEADER_LEN + 8] {
-    let mut aad = [0u8; AUDIO_HEADER_LEN + 8];
-    aad[..AUDIO_HEADER_LEN].copy_from_slice(prefix);
-    aad[AUDIO_HEADER_LEN..].copy_from_slice(&index.to_le_bytes());
+/// A frame's associated data: the chunk header and the frame's index, then (version 2)
+/// the chunk's place. Version 1 chunks had no place.
+fn frame_aad(prefix: &[u8; AUDIO_HEADER_LEN], index: u64, place: &str) -> Vec<u8> {
+    let mut aad = Vec::with_capacity(AUDIO_HEADER_LEN + 8 + place.len());
+    aad.extend_from_slice(prefix);
+    aad.extend_from_slice(&index.to_le_bytes());
+    if prefix[MAGIC.len()] == VERSION {
+        aad.extend_from_slice(place.as_bytes());
+    }
     aad
 }
 
@@ -311,14 +416,22 @@ pub fn wav_header(sample_rate: u32, data_len: u32) -> [u8; 44] {
     h
 }
 
-/// Decrypts an encrypted audio chunk into WAV bytes, in memory. A partial last frame
-/// (a crash mid-write) is dropped; a changed byte in any whole frame is an error.
-pub fn open_audio(key: &Key, bytes: &[u8]) -> Result<Zeroizing<Vec<u8>>, String> {
-    match kind_of(bytes)? {
+/// Decrypts the audio chunk sealed for `place` into WAV bytes, in memory. A partial last
+/// frame (a crash mid-write) is dropped; a changed byte in any whole frame is an error.
+pub fn open_audio(key: &Key, bytes: &[u8], place: &str) -> Result<Zeroizing<Vec<u8>>, String> {
+    open_audio_at(key, bytes, place, !sealed_only())
+}
+
+fn open_audio_at(key: &Key, bytes: &[u8], place: &str, legacy: bool) -> Result<Zeroizing<Vec<u8>>, String> {
+    let (version, kind) = kind_of(bytes)?;
+    match kind {
         // A WAV sealed whole (an earlier version's chunk, migrated).
-        KIND_BLOB => return open(key, bytes),
+        KIND_BLOB => return open_at(key, bytes, place, legacy),
         KIND_AUDIO => {}
         _ => return Err("Not an Aftercall audio file".into()),
+    }
+    if version == VERSION_UNBOUND && !legacy {
+        return Err(REFUSED_UNBOUND.into());
     }
     if bytes.len() < AUDIO_HEADER_LEN {
         return Err("This audio file is cut short".into());
@@ -341,7 +454,7 @@ pub fn open_audio(key: &Key, bytes: &[u8]) -> Result<Zeroizing<Vec<u8>>, String>
         let (n, sealed) = rest[4..4 + NONCE_LEN + len].split_at(NONCE_LEN);
         let plain = Zeroizing::new(
             cipher
-                .decrypt(XNonce::from_slice(n), Payload { msg: sealed, aad: &frame_aad(&prefix, index) })
+                .decrypt(XNonce::from_slice(n), Payload { msg: sealed, aad: &frame_aad(&prefix, index, place) })
                 .map_err(|_| "This audio file can't be decrypted: it was changed, or sealed with another key".to_string())?,
         );
         pcm.extend_from_slice(&plain);
@@ -355,40 +468,70 @@ pub fn open_audio(key: &Key, bytes: &[u8]) -> Result<Zeroizing<Vec<u8>>, String>
 }
 
 /// A chunk as WAV bytes for upload, decrypted in memory. Never writes a decrypted file.
-/// A plaintext WAV from an earlier version is returned as it is.
+/// A plaintext WAV from an earlier version is returned as it is until "sealed only" is on.
 pub fn read_audio(path: &Path) -> Result<Zeroizing<Vec<u8>>, String> {
     let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
-    if is_sealed(&bytes) { open_audio(&data_key()?, &bytes) } else { Ok(Zeroizing::new(bytes)) }
+    if is_sealed(&bytes) {
+        open_audio(&data_key()?, &bytes, &binding(path))
+    } else if sealed_only() {
+        Err(REFUSED_PLAINTEXT.into())
+    } else {
+        Ok(Zeroizing::new(bytes))
+    }
 }
 
 // ---------- migration ----------
 
-/// Seals one plaintext file in place. Returns whether it changed anything.
+/// Seals one file an earlier version left, in place, as version 2 for its place: a
+/// plaintext file, or a version 1 file (an audio chunk becomes a WAV sealed whole).
+/// Returns whether it changed anything. Does nothing once "sealed only" is on, so a
+/// file planted later is never sealed into a trusted one.
 pub fn migrate_file(path: &Path) -> Result<bool, String> {
-    let bytes = Zeroizing::new(std::fs::read(path).map_err(|e| e.to_string())?);
-    if is_sealed(&bytes) {
+    if sealed_only() {
         return Ok(false);
     }
-    write_bytes(path, &bytes)?;
+    let bytes = Zeroizing::new(std::fs::read(path).map_err(|e| e.to_string())?);
+    let plain = if !is_sealed(&bytes) {
+        bytes
+    } else {
+        let (version, kind) = kind_of(&bytes)?;
+        if version == VERSION {
+            return Ok(false);
+        }
+        let key = data_key()?;
+        if kind == KIND_AUDIO { open_audio_at(&key, &bytes, "", true)? } else { open_at(&key, &bytes, "", true)? }
+    };
+    write_bytes(path, &plain)?;
     Ok(true)
 }
 
-/// Seals every plaintext file an earlier version left: projects.json, and per
-/// recording meeting.json, notes.json (under its lock), cached transcripts and WAV chunks.
-/// Returns how many files were sealed.
+/// Seals, as version 2, every file an earlier version left in plaintext or as version 1:
+/// the app's own files (projects.json and the rest in `data_dir`), and per recording
+/// meeting.json, notes.json (under its lock), your-notes.json, cached transcripts and audio
+/// chunks. Returns how many files were sealed. When every one is sealed without an error,
+/// turns "sealed only" on, so plaintext and version 1 files are refused from then on;
+/// after that it does nothing.
 pub fn migrate(data_dir: &Path) -> Result<usize, String> {
+    if sealed_only() {
+        return Ok(0);
+    }
     let mut sealed = 0;
+    let mut failed = 0;
     let mut one = |path: &Path| match migrate_file(path) {
         Ok(true) => sealed += 1,
         Ok(false) => {}
-        Err(e) => eprintln!("at-rest migration: {}: {e}", path.file_name().and_then(|n| n.to_str()).unwrap_or("?")),
+        Err(e) => {
+            failed += 1;
+            eprintln!("at-rest migration: {}: {e}", path.file_name().and_then(|n| n.to_str()).unwrap_or("?"));
+        }
     };
-    let projects = data_dir.join("projects.json");
-    if projects.exists() {
-        one(&projects);
+    for name in SEALED_APP_FILES {
+        let p = data_dir.join(name);
+        if p.exists() {
+            one(&p);
+        }
     }
-    let Ok(entries) = std::fs::read_dir(data_dir.join("recordings")) else { return Ok(0) };
-    for entry in entries.flatten() {
+    for entry in std::fs::read_dir(data_dir.join("recordings")).into_iter().flatten().flatten() {
         let dir = entry.path();
         if !dir.is_dir() {
             continue;
@@ -396,7 +539,7 @@ pub fn migrate(data_dir: &Path) -> Result<usize, String> {
         for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
             let p = e.path();
             let name = e.file_name().to_string_lossy().into_owned();
-            if name == "meeting.json" || name.ends_with(".wav") {
+            if name == "meeting.json" || name == "your-notes.json" || name.ends_with(".wav") {
                 one(&p);
             } else if name == "notes.json" {
                 let _ = crate::notes_file::with_lock(&p, || {
@@ -410,6 +553,9 @@ pub fn migrate(data_dir: &Path) -> Result<usize, String> {
                 one(&e.path());
             }
         }
+    }
+    if failed == 0 {
+        set_sealed_only()?;
     }
     Ok(sealed)
 }
@@ -428,31 +574,31 @@ mod tests {
     #[test]
     fn blob_round_trips_and_hides_the_text() {
         let key = new_key().unwrap();
-        let sealed = seal(&key, b"{\"title\":\"Board sync\"}").unwrap();
-        assert!(sealed.starts_with(b"ACREST\x01\x01"));
+        let sealed = seal(&key, b"{\"title\":\"Board sync\"}", "1/notes.json").unwrap();
+        assert!(sealed.starts_with(b"ACREST\x02\x01"));
         assert!(!sealed.windows(5).any(|w| w == b"Board"));
-        assert_eq!(open(&key, &sealed).unwrap().as_slice(), b"{\"title\":\"Board sync\"}");
+        assert_eq!(open(&key, &sealed, "1/notes.json").unwrap().as_slice(), b"{\"title\":\"Board sync\"}");
         // Same plaintext, new nonce, different bytes.
-        assert_ne!(seal(&key, b"x").unwrap(), seal(&key, b"x").unwrap());
+        assert_ne!(seal(&key, b"x", "p").unwrap(), seal(&key, b"x", "p").unwrap());
     }
 
     #[test]
     fn wrong_key_fails() {
-        let sealed = seal(&new_key().unwrap(), b"secret").unwrap();
-        assert!(open(&new_key().unwrap(), &sealed).unwrap_err().contains("another key"));
+        let sealed = seal(&new_key().unwrap(), b"secret", "p").unwrap();
+        assert!(open(&new_key().unwrap(), &sealed, "p").unwrap_err().contains("another key"));
     }
 
     #[test]
     fn any_tampered_byte_fails() {
         let key = new_key().unwrap();
-        let sealed = seal(&key, b"secret notes").unwrap();
+        let sealed = seal(&key, b"secret notes", "p").unwrap();
         for i in 0..sealed.len() {
             let mut t = sealed.clone();
             t[i] ^= 0x01;
-            assert!(open(&key, &t).is_err(), "flipping byte {i} went unnoticed");
+            assert!(open(&key, &t, "p").is_err(), "flipping byte {i} went unnoticed");
         }
-        assert!(open(&key, &sealed[..sealed.len() - 1]).is_err());
-        assert!(open(&key, b"ACREST").is_err());
+        assert!(open(&key, &sealed[..sealed.len() - 1], "p").is_err());
+        assert!(open(&key, b"ACREST", "p").is_err());
     }
 
     #[test]
@@ -516,11 +662,11 @@ mod tests {
         write_chunk(&f, &key, &samples);
         let raw = std::fs::read(&f).unwrap();
         assert!(!raw.starts_with(b"RIFF") && !raw.windows(4).any(|w| w == b"WAVE"));
-        let wav = open_audio(&key, &raw).unwrap();
+        let wav = open_audio(&key, &raw, &binding(&f)).unwrap();
         let reader = hound::WavReader::new(std::io::Cursor::new(wav.to_vec())).unwrap();
         assert_eq!(reader.spec().sample_rate, 16_000);
         assert_eq!(reader.into_samples::<i16>().map(Result::unwrap).collect::<Vec<_>>(), samples);
-        assert!(open_audio(&new_key().unwrap(), &raw).is_err());
+        assert!(open_audio(&new_key().unwrap(), &raw, &binding(&f)).is_err());
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -532,17 +678,109 @@ mod tests {
         write_chunk(&f, &key, &vec![5i16; 16_000 * 3]); // three whole frames
         let raw = std::fs::read(&f).unwrap();
         let cut = &raw[..raw.len() - 100];
-        assert_eq!(open_audio(&key, cut).unwrap().len(), 44 + FRAME_BYTES * 2);
+        assert_eq!(open_audio(&key, cut, &binding(&f)).unwrap().len(), 44 + FRAME_BYTES * 2);
 
         let mut tampered = raw.clone();
         let mid = AUDIO_HEADER_LEN + 4 + NONCE_LEN + 10;
         tampered[mid] ^= 1;
-        assert!(open_audio(&key, &tampered).is_err());
+        assert!(open_audio(&key, &tampered, &binding(&f)).is_err());
         // Swapping two frames is caught by the frame index in the associated data.
         let frame = 4 + NONCE_LEN + FRAME_BYTES + TAG_LEN;
         let body = &raw[AUDIO_HEADER_LEN..];
         let swapped = [&raw[..AUDIO_HEADER_LEN], &body[frame..2 * frame], &body[..frame], &body[2 * frame..]].concat();
-        assert!(open_audio(&key, &swapped).is_err());
+        assert!(open_audio(&key, &swapped, &binding(&f)).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A version 1 file, as an earlier version sealed it: no place in the associated data.
+    fn seal_v1(key: &Key, plaintext: &[u8]) -> Vec<u8> {
+        let h = header_v(VERSION_UNBOUND, KIND_BLOB);
+        let n = nonce().unwrap();
+        let sealed = XChaCha20Poly1305::new(key.as_ref().into()).encrypt(XNonce::from_slice(&n), Payload { msg: plaintext, aad: &h }).unwrap();
+        [h.as_slice(), &n, &sealed].concat()
+    }
+
+    #[test]
+    fn a_file_is_bound_to_its_meeting_and_name() {
+        assert_eq!(binding(Path::new("/x/Aftercall/recordings/1700000000/notes.json")), "1700000000/notes.json");
+        assert_eq!(binding(Path::new("/x/Aftercall/recordings/1700000000/transcripts/mic-000.json")), "1700000000/transcripts/mic-000.json");
+        assert_eq!(binding(Path::new("/x/Aftercall/projects.json")), "projects.json");
+
+        let dir = temp_dir("bound");
+        let (a, b) = (dir.join("recordings/1700000000"), dir.join("recordings/1800000000"));
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::create_dir_all(&b).unwrap();
+        write_string(&a.join("notes.json"), r#"{"meeting":{"title":"Board"}}"#).unwrap();
+        write_string(&b.join("notes.json"), r#"{"meeting":{"title":"Standup"}}"#).unwrap();
+        write_string(&b.join("meeting.json"), r#"{"id":"1800000000"}"#).unwrap();
+
+        // Meeting A's notes copied over meeting B's: they no longer open there.
+        std::fs::copy(a.join("notes.json"), b.join("notes.json")).unwrap();
+        assert!(read_string(&b.join("notes.json")).unwrap_err().contains("moved from another meeting"));
+        // Nor does a meeting's notes put in place of its meeting.json.
+        std::fs::copy(a.join("notes.json"), a.join("meeting.json")).unwrap();
+        assert!(read_string(&a.join("meeting.json")).is_err());
+        // In its own place it still opens.
+        assert_eq!(read_json(&a.join("notes.json")).unwrap()["meeting"]["title"], "Board");
+
+        // An audio chunk moved to another meeting fails too.
+        let key = data_key().unwrap();
+        let mut w = AudioWriter::create(&a.join("mic-000.wav"), &key, 16_000).unwrap();
+        for _ in 0..100 {
+            w.write_sample(3).unwrap();
+        }
+        w.finish().unwrap();
+        assert!(read_audio(&a.join("mic-000.wav")).is_ok());
+        std::fs::copy(a.join("mic-000.wav"), b.join("mic-000.wav")).unwrap();
+        assert!(read_audio(&b.join("mic-000.wav")).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn once_migrated_plaintext_and_version_1_files_are_refused() {
+        let dir = temp_dir("sealed-only");
+        let rec = dir.join("recordings/1700000000");
+        std::fs::create_dir_all(&rec).unwrap();
+        let key = data_key().unwrap();
+        std::fs::write(rec.join("notes.json"), seal_v1(&key, br#"{"meeting":{"title":"Old"}}"#)).unwrap();
+        std::fs::write(dir.join("agents.json"), seal_v1(&key, br#"{"enabled":true}"#)).unwrap();
+        std::fs::write(rec.join("meeting.json"), r#"{"id":"1700000000"}"#).unwrap();
+
+        // Before migration, version 1 and plaintext still read.
+        assert!(!sealed_only());
+        assert_eq!(read_json(&rec.join("notes.json")).unwrap()["meeting"]["title"], "Old");
+        assert_eq!(migrate(&dir).unwrap(), 3);
+        assert!(sealed_only(), "every file sealed, so sealed only is on");
+        for f in ["recordings/1700000000/notes.json", "agents.json", "recordings/1700000000/meeting.json"] {
+            assert_eq!(std::fs::read(dir.join(f)).unwrap()[MAGIC.len()], VERSION, "{f} is version 2");
+        }
+        assert_eq!(read_json(&rec.join("notes.json")).unwrap()["meeting"]["title"], "Old");
+        assert_eq!(read_json(&dir.join("agents.json")).unwrap()["enabled"], true);
+
+        // A plaintext file planted afterwards is refused, and migration doesn't seal it.
+        std::fs::write(rec.join("notes.json"), r#"{"meeting":{"title":"Planted"}}"#).unwrap();
+        assert!(read_string(&rec.join("notes.json")).unwrap_err().contains("isn't encrypted"));
+        assert_eq!(migrate(&dir).unwrap(), 0);
+        assert!(!is_sealed(&std::fs::read(rec.join("notes.json")).unwrap()));
+        // So is an older version 1 file put back.
+        std::fs::write(rec.join("notes.json"), seal_v1(&key, br#"{"meeting":{"title":"Older"}}"#)).unwrap();
+        assert!(read_string(&rec.join("notes.json")).unwrap_err().contains("older encrypted format"));
+        // And plaintext audio.
+        std::fs::write(rec.join("mic-000.wav"), [wav_header(16_000, 2).as_slice(), &[1, 0]].concat()).unwrap();
+        assert!(read_audio(&rec.join("mic-000.wav")).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_file_migration_can_t_seal_keeps_plaintext_readable() {
+        let dir = temp_dir("migrate-fails");
+        let rec = dir.join("recordings/1700000000");
+        std::fs::create_dir_all(&rec).unwrap();
+        std::fs::write(rec.join("meeting.json"), r#"{"id":"1700000000"}"#).unwrap();
+        // Sealed with some other key: it can't be opened, so it can't be migrated.
+        std::fs::write(rec.join("notes.json"), seal_v1(&new_key().unwrap(), b"{}")).unwrap();
+        assert_eq!(migrate(&dir).unwrap(), 1);
+        assert!(!sealed_only(), "one file failed, so plaintext and version 1 stay readable for the next try");
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

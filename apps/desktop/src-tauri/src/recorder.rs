@@ -728,7 +728,7 @@ mod tests {
         let raw = fs::read(chunk_path(&dir, "mic", 0)).unwrap();
         assert!(!raw.starts_with(b"RIFF"), "a plaintext WAV header on disk");
         assert!(!raw.windows(4).any(|w| w == b"WAVE" || w == b"data"));
-        let wav = crate::at_rest::open_audio(&key, &raw).unwrap();
+        let wav = crate::at_rest::open_audio(&key, &raw, &crate::at_rest::binding(&chunk_path(&dir, "mic", 0))).unwrap();
         let reader = hound::WavReader::new(std::io::Cursor::new(wav.to_vec())).unwrap();
         assert_eq!((reader.spec().sample_rate, reader.spec().channels, reader.spec().bits_per_sample), (TARGET_RATE, 1, 16));
         let samples: Vec<i16> = reader.into_samples::<i16>().map(Result::unwrap).collect();
