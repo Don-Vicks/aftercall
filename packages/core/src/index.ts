@@ -49,5 +49,7 @@ export * from "./agents/handoff.ts";
 export * from "./agents/work.ts";
 export * from "./agents/projects.ts";
 export * from "./agents/wallet.ts";
+export * from "./agents/job.ts";
+export * from "./agents/pull.ts";
 export * from "./relay/phone.ts";
 export * from "./relay/mac.ts";
