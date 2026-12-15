@@ -77,7 +77,7 @@ export function answerBid(offer: JobOffer, wallet: AgentWalletSnapshot, earlier:
   const problem = offerProblem(offer);
   if (problem) throw new Error(problem);
 
-  const last = earlier.at(-1);
+  const last: JobRound | undefined = earlier[earlier.length - 1];
   if (last && last.reply.kind !== "counter") throw new Error("This bid was already answered for good.");
   if (!wallet.payees.some((p) => p.account === bid.payee)) return no(`${bid.payee} isn't on the owner's payee list.`);
   if (!GITHUB_LOGIN.test(bid.github)) return no("The bid needs the GitHub login that will open the pull request.");
