@@ -626,6 +626,13 @@ fn edit_action_item(app: AppHandle, id: String, item_id: String, text: String, o
     notes_file::edit_item(&recording_dir(&app, &id)?.join("notes.json"), &item_id, draft, &agents::now_iso())
 }
 
+/// Your change to an action item's paid work (offer, escrow, check, receipt), or None to
+/// withdraw the offer; agents' bids are kept. Returns the saved notes.
+#[tauri::command]
+fn set_paid_work(app: AppHandle, id: String, item_id: String, paid: Option<serde_json::Value>) -> Result<String, String> {
+    notes_file::set_paid(&recording_dir(&app, &id)?.join("notes.json"), &item_id, paid)
+}
+
 /// The agents socket while Coding agents is on (see agents.rs).
 #[derive(Default)]
 struct AgentsState(Mutex<Option<agents::Server>>);
@@ -1368,6 +1375,7 @@ pub fn run() {
             save_notes,
             set_action_item_done,
             edit_action_item,
+            set_paid_work,
             agents_info,
             agents_set_enabled,
             agents_new_token,
