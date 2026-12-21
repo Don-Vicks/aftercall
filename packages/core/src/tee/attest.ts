@@ -1,5 +1,5 @@
 import { sha256Hex } from "../notes/verify.ts";
-import { appCompose, cpuChecks, isSha256Hex, signingIdentity, strip0x, type AttestationReport, type QuoteReport, type SigningAlgo, type TeeAttestation, type TeeCheck, type Where } from "./checks.ts";
+import { appCompose, cpuChecks, imagesCheck, isSha256Hex, signingIdentity, strip0x, type AttestationReport, type QuoteReport, type SigningAlgo, type TeeAttestation, type TeeCheck, type Where } from "./checks.ts";
 import { gpuChecks, type Jwks } from "./nvidia.ts";
 
 /**
@@ -20,6 +20,12 @@ export interface TeeTransport {
   nvidiaKeys(): Promise<string>;
   /** 32 random bytes as hex, for attestation nonces. */
   randomHex(): string;
+  /**
+   * GitHub's build attestations for an image digest in a NEAR repository (the JSON of GET
+   * /repos/{repo}/attestations/sha256:{digest}), or null when GitHub couldn't be asked.
+   * Without it, whether the images are NEAR's builds is shown as not checked.
+   */
+  attestations?(repo: string, digest: string): Promise<string | null>;
 }
 
 /**
@@ -79,6 +85,7 @@ async function verifyTee(t: TeeTransport, att: TeeAttestation, nonce: string, al
     }
   }
   const checks = cpuChecks(att, nonce, quote, quoteError, where);
+  checks.push(await imagesCheck(att, where, t.attestations?.bind(t)));
 
   let platformToken: string | null = null;
   if (where.scope === "model") {

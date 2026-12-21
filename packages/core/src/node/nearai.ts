@@ -8,6 +8,7 @@ import type { E2eeKeys, NotesTransport } from "../notes/pipeline.ts";
 import type { StreamProgress } from "../notes/stream.ts";
 import type { QuoteReport } from "../tee/checks.ts";
 import { TLS_PIN_MISMATCH, type TeeTransport } from "../tee/attest.ts";
+import { githubAttestations } from "../tee/provenance.ts";
 import { fetchOrUnavailable, serviceUnavailable } from "./outage.ts";
 
 /**
@@ -261,6 +262,7 @@ export function nodeNearAiTransport(opts: {
       if (!res.ok) throw new Error(`NVIDIA keys ${res.status}`);
       return res.text();
     },
+    attestations: githubAttestations(doFetch),
     randomHex: () => randomBytes(32).toString("hex"),
   };
 }
@@ -311,6 +313,7 @@ export function nodeAttestationTransport(opts: { baseUrl?: string; fetch?: typeo
       if (!res.ok) throw new Error(`NVIDIA keys ${res.status}`);
       return res.text();
     },
+    attestations: githubAttestations(doFetch),
     randomHex: () => randomBytes(32).toString("hex"),
   };
 }

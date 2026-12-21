@@ -45,12 +45,14 @@ test("attestation with every service up: each of the app's checks passes, and th
   const jwks = JSON.parse(await t.nvidiaKeys());
   const summary = await attestModel(t, "Qwen/Qwen3.8-27B", "ed25519", { withGateway: true, jwks });
   const gw = teeLines(gatewayChecks(summary), null);
-  assert.equal(gw.length, 7);
-  assert.ok(gw.every((l) => l.outcome === "pass"));
+  // GitHub isn't faked here, so whether the images are NEAR's builds reads as not checked (provenance.test.ts checks real ones).
+  const images = "Images are NEAR's own builds";
+  assert.equal(gw.length, 8);
+  assert.ok(gw.every((l) => l.outcome === (l.text === images ? "unavailable" : "pass")));
   const [qwen] = modelLines(summary, null);
   assert.match(qwen.title, /^Qwen\/Qwen3\.8-27B \(ed25519, fresh nonce 00000000…\)$/);
-  assert.deepEqual(outcomes(qwen.lines).filter((o) => !o.startsWith("pass")), []);
-  assert.equal(qwen.lines.length, 9, "six CPU checks and three GPU checks");
+  assert.deepEqual(outcomes(qwen.lines).filter((o) => !o.startsWith("pass")), [`unavailable ${images}`]);
+  assert.equal(qwen.lines.length, 10, "six CPU checks, the images, and three GPU checks");
   assert.equal(e2eeLine(e2eeNode(summary), qwen.lines).outcome, "pass");
 });
 
@@ -60,7 +62,7 @@ test("Intel's collateral service down: the checks that need the quote read 'serv
   const [qwen] = modelLines(summary, null);
   const cpu = qwen.lines.slice(0, 6);
   assert.ok(cpu.every((l) => l.outcome === "unavailable" && l.detail === "service unavailable (Intel PCS): HTTP 503"), JSON.stringify(cpu));
-  assert.deepEqual(qwen.lines.slice(6).map((l) => l.outcome), ["pass", "pass", "pass"]);
+  assert.deepEqual(qwen.lines.slice(7).map((l) => l.outcome), ["pass", "pass", "pass"]);
   assert.ok(teeLines(gatewayChecks(summary), null).every((l) => l.outcome === "unavailable"));
   // The app wouldn't send, but no claim was shown false.
   assert.equal(e2eeLine(e2eeNode(summary), qwen.lines).outcome, "unavailable");
@@ -71,7 +73,7 @@ test("a quote that doesn't match its boot log fails, though every service answer
   const t = await fakeServices({ badBootLog: true });
   const summary = await attestModel(t, "Qwen/Qwen3.8-27B", "ed25519", { withGateway: false, jwks: JSON.parse(await t.nvidiaKeys()) });
   const [qwen] = modelLines(summary, null);
-  assert.deepEqual(outcomes(qwen.lines).filter((o) => !o.startsWith("pass")), ["fail Boot log matches the quote"]);
+  assert.deepEqual(outcomes(qwen.lines).filter((o) => !o.startsWith("pass") && !o.includes("NEAR's own builds")), ["fail Boot log matches the quote"]);
   assert.equal(e2eeLine(e2eeNode(summary), qwen.lines).outcome, "fail");
   assert.equal(summarize([...qwen.lines]).exitCode, 1);
 });

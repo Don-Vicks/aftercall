@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { sha256 } from "@noble/hashes/sha256";
 import test from "node:test";
-import { inclusionHolds, nearRepoOf, parseImage, provenanceFrom, verifyBundle } from "./provenance.ts";
+import { forgetProvenance, inclusionHolds, nearRepoOf, parseImage, provenanceFrom, verifyBundle } from "./provenance.ts";
 import { imageDigests } from "./checks.ts";
 
 // GitHub's answer for the cloud-api image NEAR AI's gateway ran on 21 Dec 2026, as fetched.
@@ -95,4 +95,30 @@ test("an RFC 6962 inclusion proof", async () => {
   assert.ok(inclusionHolds(0, 3, a, [leafHash(b), leafHash(c)], root));
   assert.ok(!inclusionHolds(1, 3, a, [leafHash(b), leafHash(c)], root));
   assert.ok(!inclusionHolds(3, 3, c, [], root));
+});
+
+test("the images check: a forged bundle fails it, an unattested NEAR image is a caution, others are listed", async () => {
+  const { imagesCheck } = await import("./checks.ts");
+  const compose = [`image: ${NAME}@sha256:${DIGEST}`, `image: nearaidev/compose-manager-launcher@sha256:${"c".repeat(64)}`, `image: alpine@sha256:${"d".repeat(64)}`].join("\n");
+  const att = { info: { tcb_info: { app_compose: compose } } };
+  const where = { scope: "gateway" as const };
+  const ask = async (repo: string) => (repo === REPO ? ANSWER : '{"attestations":[]}');
+  const c = await imagesCheck(att, where, ask);
+  assert.equal(c.ok, true);
+  assert.equal(c.caution, true);
+  assert.match(c.detail, /cloud-api@sha256:1742389d6684… built by nearai\/cloud-api \(build\.yml, main, commit 9b16f5f\)/);
+  assert.match(c.detail, /compose-manager-launcher@sha256:cccccccccccc…: nearai\/compose-manager has published no build attestation/);
+  assert.match(c.detail, /Other publishers' images, not checked: alpine$/);
+
+  forgetProvenance();
+  const forged = JSON.parse(ANSWER);
+  forged.attestations[0].bundle.dsseEnvelope.signatures[0].sig = flip(forged.attestations[0].bundle.dsseEnvelope.signatures[0].sig, 40);
+  const bad = await imagesCheck({ info: { tcb_info: { app_compose: `image: ${NAME}@sha256:${DIGEST}` } } }, { scope: "model", model: "M" }, async () => JSON.stringify(forged));
+  assert.equal(bad.ok, false);
+  assert.match(bad.detail, /signature doesn't match/);
+
+  const none = await imagesCheck(att, where, undefined);
+  assert.equal(none.ok, true);
+  assert.equal(none.caution, true);
+  assert.match(none.detail, /not checked, this check can't reach GitHub here/);
 });
