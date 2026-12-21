@@ -16,6 +16,18 @@ pnpm --filter @aftercall/core job:run
 pnpm --filter @aftercall/core job:run -- --pull https://github.com/owner/repo/pull/1   # the same checks on a real public pull request
 ```
 
+On NEAR testnet, with real transactions and a real pull request (`packages/core/scripts/job-live.ts`):
+
+```sh
+pnpm --filter @aftercall/core job:live -- --repo owner/name --github login --checks "test"
+```
+
+It reads the wallet's caps and payee list from the contract and answers two bids with the app's rules. Then it holds the agreed price in escrow, and the agent's account confirms the terms. It asks for the agent's pull request, waits for its CI and runs every release check. It pays only after you type `release`, then writes the transactions and the receipt to `docs/paid-item-run.md`.
+
+- **Needs:** `APP_KEY` (the owner's limited app key), the agent's account key in near-cli's keychain, and testnet USDC in the wallet. Without `APP_KEY` it's a dry run: it answers the bids and stops before signing.
+- **What isn't real:** the bids are typed by the script, not sent over MCP.
+- **The proof:** without `--meeting`, the escrow points at a stand-in proof, not a meeting's notes, and the log says so.
+
 ## The price
 
 You set a target and the most you'll pay. Fixed rules answer each bid (`answerBid`), not a model, so nothing written in a bid can change the price.
