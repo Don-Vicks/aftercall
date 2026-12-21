@@ -25,6 +25,7 @@ export * from "./tee/checks.ts";
 export * from "./tee/nvidia.ts";
 export * from "./tee/e2ee.ts";
 export * from "./tee/attest.ts";
+export * from "./tee/provenance.ts";
 export * from "./wallet/actions.ts";
 export * from "./wallet/caps.ts";
 export * from "./wallet/ledger.ts";
