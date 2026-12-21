@@ -168,7 +168,8 @@ All on NEAR testnet, contract `wallet.aftercall.testnet`. Live counts: https://g
 | Record from any app, no bot | Live |
 | Notes in attested TEEs, transcript end-to-end encrypted, every item quoted | Live (NEAR AI, since 2 Nov) |
 | Proof on NEAR, re-checkable at `/verify` | Live |
-| Recap email through Aftercall, with a footer saying what was checked | Live (since 6 Nov) |
+| Recap email through Aftercall, with a footer saying what was checked | Live (since 6 Nov); since 21 Dec off by default, behind a Settings switch |
+| Recap sent from your own Mail account (Send, autopilot and phone approvals), so no Aftercall server sees it | Built and tested (`mail.rs`); not yet sent from the Mac app |
 | Send a recap from any meeting, even when the call didn't ask for one, to an invited person from your calendar | Built and tested (`newRecap`; autopilot never sends it); try it at `/demo`; not yet run in the Mac app |
 | USDC payment within caps; over a cap held for the owner's wallet | Live on testnet (8 Nov) |
 | CSV for a bookkeeper: each payment's status, who approved it, its transaction and the meeting's proof | Read from testnet for the test owner ([CSV](docs/ledger-demo-owner.csv)). In the Mac app, Agent wallet → Export → Copy as CSV copies it; checked in the browser preview with sample data, not yet in the Mac app |

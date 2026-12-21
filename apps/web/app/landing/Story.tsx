@@ -52,7 +52,7 @@ const STEPS: Step[] = [
         Draft in Mail, the default, opens the recap in your own mail app, ready to send: what you agreed, the action items, and a footer that says what was checked. Aftercall&apos;s servers never see it.
       </>
     ),
-    detail: "Send through Aftercall is there if you want it; it hands the email to Resend, which keeps sent mail under its own policy.",
+    detail: "Send from Mail sends it for you from your own account, and so do autopilot and your phone. Sending through Aftercall's backend and Resend is off unless you turn it on.",
     screen: () => <RecapScreen />,
     caption: "The recap the app builds for the sample meeting, as a draft in Mail. The footer is the one it writes when every check passed.",
   },
