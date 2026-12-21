@@ -153,6 +153,12 @@ export interface EmailFollowUp extends FollowUpBase {
   draftedAt?: string;
   /** When the recap was last posted to Slack through the webhook in Settings ("14:06"). Only your tap posts it. */
   slackPostedAt?: string;
+  /**
+   * How a sent recap went: "mail" from your own Mail account on this Mac, which no Aftercall
+   * server sees; "aftercall" through Aftercall's backend and Resend. Absent on recaps sent
+   * before Mail could send them, which all went through Aftercall.
+   */
+  sentVia?: "mail" | "aftercall";
 }
 
 export interface PaymentFollowUp extends FollowUpBase {
