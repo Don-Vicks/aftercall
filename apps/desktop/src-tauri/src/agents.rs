@@ -6,7 +6,7 @@
 //! request per line:
 //!
 //! ```text
-//! → {"token":"…","op":"meetings"|"projects"|"notes"|"access"|"claim"|"complete"|"draft", ...args}
+//! → {"token":"…","op":"meetings"|"projects"|"notes"|"access"|"claim"|"complete"|"draft"|"bid", ...args}
 //! ← {"ok":true,"result":…}  or  {"ok":false,"error":"…"}
 //! ```
 //!
@@ -24,7 +24,9 @@
 //! claim or complete one action item, completing it with a note and a link to the work,
 //! and propose a follow-up ("draft"): a recap to an address, or a payment to a payee already
 //! on the owner's list within the caps. A proposal waits for the owner's tap like any
-//! other, marked as the agent's, and never runs on autopilot. That switch is off by default and goes back off
+//! other, marked as the agent's, and never runs on autopilot. On an item the owner offered
+//! as paid work, an agent can also bid ("bid"); the app answers by fixed rules
+//! (`answer_bid`) and pays nothing. That switch is off by default and goes back off
 //! when agents are turned off. Nothing else in notes.json can be changed. Your notes
 //! (what you typed during the call) and their salt are never sent.
 //!
@@ -264,11 +266,11 @@ const TOKEN_REFUSED: &str = "Aftercall refused the token. Reconnect Claude Code 
 pub fn dispatch(data_dir: &Path, req: &Value, writes: bool, now: &dyn Fn() -> String) -> Result<Value, String> {
     let str_arg = |k: &str| req[k].as_str().unwrap_or_default().to_string();
     let op = req["op"].as_str().unwrap_or_default();
-    if matches!(op, "claim" | "complete" | "draft") && !writes {
+    if matches!(op, "claim" | "complete" | "draft" | "bid") && !writes {
         return Err(WRITES_OFF.into());
     }
     let scope = Scope::of(data_dir);
-    if matches!(op, "claim" | "complete" | "draft") {
+    if matches!(op, "claim" | "complete" | "draft" | "bid") {
         scope.check(data_dir, &str_arg("meetingId"))?;
     }
     match op {
@@ -279,6 +281,7 @@ pub fn dispatch(data_dir: &Path, req: &Value, writes: bool, now: &dyn Fn() -> St
         "claim" => claim(data_dir, &str_arg("meetingId"), &str_arg("itemId"), &str_arg("agent"), now),
         "complete" => complete(data_dir, &str_arg("meetingId"), &str_arg("itemId"), &str_arg("agent"), req["note"].as_str(), req["link"].as_str(), now),
         "draft" => draft(data_dir, req, now),
+        "bid" => bid(data_dir, req, now),
         _ => Err("Unknown request".into()),
     }
 }
@@ -382,6 +385,17 @@ fn for_agents(mut notes: Value) -> Value {
         // What the run cost is about your NEAR AI account, not the meeting.
         n.remove("cost");
     }
+    // A paid item's target and most are the owner's to keep, and so is every bid: an agent
+    // learns its own answers from `bid`, never another agent's price.
+    if let Some(items) = notes["meeting"]["actionItems"].as_array_mut() {
+        for paid in items.iter_mut().filter_map(|i| i.get_mut("paid")).filter_map(Value::as_object_mut) {
+            paid.remove("rounds");
+            if let Some(offer) = paid.get_mut("offer").and_then(Value::as_object_mut) {
+                offer.remove("target");
+                offer.remove("ceiling");
+            }
+        }
+    }
     notes
 }
 
@@ -448,6 +462,10 @@ fn complete(data_dir: &Path, meeting_id: &str, item_id: &str, agent: &str, note:
     let file = notes_path(data_dir, meeting_id)?;
     notes_file::try_update(&file, |notes| {
         let item = open_item(notes, item_id, &agent, |by, _| format!("Claimed by {by}; only that agent can complete it"))?;
+        // Paid work is checked against its pull request before the owner may release the money.
+        if item.get("paid").is_some_and(|p| p.get("terms").is_some()) && link.as_deref().is_none_or(|l| !l.starts_with("https://github.com/")) {
+            return Err("This is paid work: complete it with the link to your pull request on github.com, which names its job id".into());
+        }
         let at = now();
         if !item.contains_key("claimed") {
             item.insert("claimed".into(), json!({ "agent": agent, "at": at }));
@@ -622,6 +640,161 @@ fn draft(data_dir: &Path, req: &Value, now: &dyn Fn() -> String) -> Result<Value
     })
 }
 
+// ---------- paid action items ----------
+//
+// The owner can offer an action item as paid work (`paid.offer`, set by the app). Agents
+// bid; `answer_bid` answers with the same rules as `answerBid` in packages/core
+// (src/agents/job.ts), checked against the same cases (bid-vectors.json). An accepted bid
+// claims the item for that agent and pays nothing: the owner holds the price in escrow,
+// and releases it after checking the agent's pull request, from the app.
+
+/// Bids one item keeps in all, from every agent.
+const BIDS_MAX: usize = 10;
+/// One cent in USDC base units: bids are in whole cents.
+const CENT: u128 = 10_000;
+
+/// The app's answer to a bid: "accept", "counter" or "walk-away".
+#[derive(Debug, PartialEq, Clone)]
+pub struct BidReply {
+    pub kind: &'static str,
+    pub amount: Option<u128>,
+    pub reason: String,
+}
+
+/// One bid, as the agent sent it.
+#[derive(Debug, Clone)]
+pub struct BidOffer {
+    pub agent: String,
+    pub payee: String,
+    pub github: String,
+    pub amount: u128,
+}
+
+/// Base units as "1,234.50": two decimals, cut, not rounded (`formatUsdc` in core).
+pub fn format_usdc(units: u128) -> String {
+    let whole = (units / 1_000_000).to_string();
+    let mut grouped = String::new();
+    for (i, c) in whole.chars().enumerate() {
+        if i > 0 && (whole.len() - i).is_multiple_of(3) {
+            grouped.push(',');
+        }
+        grouped.push(c);
+    }
+    format!("{grouped}.{:02}", (units % 1_000_000) / 10_000)
+}
+
+/// A GitHub login: letters, digits and dashes, not starting with a dash, at most 39.
+fn valid_github(s: &str) -> bool {
+    let mut chars = s.chars();
+    chars.next().is_some_and(|c| c.is_ascii_alphanumeric()) && s.len() <= 39 && chars.all(|c| c.is_ascii_alphanumeric() || c == '-')
+}
+
+/// The answer to `bid`, given this agent's earlier bids on the item and their answers. It
+/// counters once, at the owner's target; the next bid is accepted or it walks away. The most it
+/// accepts is the lowest of the owner's most, the per-payment cap and what's left today. No
+/// reason names the most or a cap. Err when this agent already had its final answer.
+pub fn answer_bid(target: u128, ceiling: u128, wallet: &WalletSnapshot, earlier: &[(BidOffer, BidReply)], bid: &BidOffer) -> Result<BidReply, String> {
+    let no = |reason: String| Ok(BidReply { kind: "walk-away", amount: None, reason });
+    if let Some((_, reply)) = earlier.last()
+        && reply.kind != "counter"
+    {
+        return Err("You've had Aftercall's final answer on this item.".into());
+    }
+    if !wallet.payees.iter().any(|p| p.account == bid.payee) {
+        return no(format!("{} isn't on the owner's payee list.", bid.payee));
+    }
+    if !valid_github(&bid.github) {
+        return no("The bid needs the GitHub login that will open the pull request.".into());
+    }
+    if bid.amount == 0 || !bid.amount.is_multiple_of(CENT) {
+        return no("The bid must be above zero, in whole cents.".into());
+    }
+    if let Some((last, _)) = earlier.last() {
+        if last.payee != bid.payee || last.github != bid.github || last.agent != bid.agent {
+            return no("The second bid came from a different agent or account.".into());
+        }
+        if bid.amount > last.amount {
+            return no("The second bid was higher than the first.".into());
+        }
+    }
+    let cap: u128 = wallet.per_payment_cap.parse().unwrap_or(0);
+    let left: u128 = wallet.left_today.parse().unwrap_or(0);
+    let most = ceiling.min(cap).min(left);
+    if most < CENT {
+        return no("The owner's agent wallet can't take on paid work right now.".into());
+    }
+    let budget = if target < most { target } else { most - most % CENT };
+    let amount = format_usdc(bid.amount);
+    if bid.amount <= budget {
+        return Ok(BidReply { kind: "accept", amount: Some(bid.amount), reason: format!("{amount} USDC is within the budget for this item.") });
+    }
+    if earlier.is_empty() {
+        return Ok(BidReply { kind: "counter", amount: Some(budget), reason: format!("The budget for this item is {} USDC. One more bid, then it's yes or no.", format_usdc(budget)) });
+    }
+    if bid.amount <= most {
+        return Ok(BidReply { kind: "accept", amount: Some(bid.amount), reason: format!("{amount} USDC is over the budget, but close enough to agree.") });
+    }
+    no(format!("{amount} USDC is more than the owner will pay for this item."))
+}
+
+fn stored_round(r: &Value) -> Option<(BidOffer, BidReply)> {
+    let kind = match r["reply"]["kind"].as_str()? {
+        "accept" => "accept",
+        "counter" => "counter",
+        "walk-away" => "walk-away",
+        _ => return None,
+    };
+    Some((
+        BidOffer { agent: r["agent"].as_str()?.into(), payee: r["payee"].as_str()?.into(), github: r["github"].as_str()?.into(), amount: r["amount"].as_str()?.parse().ok()? },
+        BidReply { kind, amount: r["reply"]["amount"].as_str().and_then(|a| a.parse().ok()), reason: r["reply"]["reason"].as_str().unwrap_or_default().into() },
+    ))
+}
+
+/// An agent's bid on a paid action item: answered, kept with the item, and on "accept" the item
+/// is claimed for that agent. Nothing is paid or signed.
+fn bid(data_dir: &Path, req: &Value, now: &dyn Fn() -> String) -> Result<Value, String> {
+    let agent = check_agent(req["agent"].as_str().unwrap_or_default())?;
+    let offer = BidOffer {
+        agent: agent.clone(),
+        payee: req["payee"].as_str().unwrap_or_default().trim().to_string(),
+        github: req["github"].as_str().unwrap_or_default().trim().to_string(),
+        amount: usdc_units(req["amount"].as_str().unwrap_or_default()).ok_or("Give the amount in USDC, like \"12.50\"")?,
+    };
+    let wallet = wallet(data_dir).ok_or("Aftercall hasn't read the owner's payee list from NEAR yet, so it can't answer bids. Try again later.")?;
+    let file = notes_path(data_dir, req["meetingId"].as_str().unwrap_or_default())?;
+    let item_id = req["itemId"].as_str().unwrap_or_default();
+    notes_file::try_update(&file, |notes| {
+        let item = open_item(notes, item_id, &agent, |by, _| format!("{by} is already working on this item"))?;
+        let paid = item.get_mut("paid").and_then(Value::as_object_mut).ok_or("This action item isn't offered as paid work")?;
+        let target: u128 = paid["offer"]["target"].as_str().and_then(|t| t.parse().ok()).ok_or("This item's offer can't be read")?;
+        let ceiling: u128 = paid["offer"]["ceiling"].as_str().and_then(|t| t.parse().ok()).ok_or("This item's offer can't be read")?;
+        let rounds = paid.entry("rounds").or_insert_with(|| json!([])).as_array_mut().ok_or("This item's bids can't be read")?;
+        if let Some(r) = rounds.iter().find(|r| r["reply"]["kind"] == "accept") {
+            return Err(if r["agent"] == agent.as_str() { "Your bid on this item was accepted already. Wait for the owner to hold it in escrow".into() } else { "This item was agreed with another agent".into() });
+        }
+        if rounds.len() >= BIDS_MAX {
+            return Err(format!("This item has had {BIDS_MAX} bids, the most it takes"));
+        }
+        let earlier: Vec<_> = rounds.iter().filter(|r| r["agent"] == agent.as_str()).filter_map(stored_round).collect();
+        let reply = answer_bid(target, ceiling, &wallet, &earlier, &offer)?;
+        let mut stored = json!({ "kind": reply.kind, "reason": reply.reason });
+        if let Some(a) = reply.amount {
+            stored["amount"] = a.to_string().into();
+        }
+        let at = now();
+        rounds.push(json!({ "agent": agent, "payee": offer.payee, "github": offer.github, "amount": offer.amount.to_string(), "reply": stored, "at": at }));
+        if reply.kind == "accept" && !item.contains_key("claimed") {
+            item.insert("claimed".into(), json!({ "agent": agent, "at": at }));
+        }
+        let next = match reply.kind {
+            "accept" => "Wait for the owner to hold the price in escrow. get_meeting then shows the item's terms and escrow id: check them on NEAR and confirm with confirm_escrow from your payee account before you start.",
+            "counter" => "Bid once more, at most your first bid, or walk away.",
+            _ => "This is final for you on this item.",
+        };
+        Ok(json!({ "reply": reply.kind, "amountUsdc": reply.amount.map(format_usdc), "reason": reply.reason, "next": next }))
+    })
+}
+
 // ---------- the activity list ----------
 
 const ACTIVITY_MAX: usize = 200;
@@ -636,7 +809,7 @@ pub struct Activity {
     /// What the agent calls itself: the name it gave a claim or completion, else its
     /// MCP client name (e.g. "claude-code"). Neither is checked.
     pub agent: String,
-    /// "meetings", "notes", "claim", "complete", "draft", "projects" or "access" (only when
+    /// "meetings", "notes", "claim", "complete", "draft", "bid", "projects" or "access" (only when
     /// refused), or "other" for a request Aftercall doesn't know.
     pub op: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -658,7 +831,7 @@ impl Activity {
     fn of(req: &Value, result: &Result<Value, String>, now: &dyn Fn() -> String) -> Option<Self> {
         let op = match req["op"].as_str().unwrap_or_default() {
             "projects" | "access" if result.is_ok() => return None,
-            op @ ("meetings" | "notes" | "claim" | "complete" | "draft" | "projects" | "access") => op,
+            op @ ("meetings" | "notes" | "claim" | "complete" | "draft" | "bid" | "projects" | "access") => op,
             _ => "other",
         };
         let short = |v: &Value| v.as_str().map(|s| s.trim().chars().filter(|c| !c.is_control()).take(NAME_MAX).collect::<String>()).filter(|s| !s.is_empty());
@@ -1217,6 +1390,83 @@ mod tests {
 
     fn read_notes(dir: &Path) -> Value {
         notes_file::read(&dir.join("recordings/1761000000/notes.json")).unwrap()
+    }
+
+    #[test]
+    fn the_shared_bid_cases_give_the_answers_core_gives() {
+        let v: Value = serde_json::from_str(include_str!("../../../../packages/core/src/agents/bid-vectors.json")).unwrap();
+        let units = |v: &Value| v.as_str().unwrap().parse::<u128>().unwrap();
+        for c in v["cases"].as_array().unwrap() {
+            let target = units(if c["offer"].is_object() { &c["offer"]["target"] } else { &v["offer"]["target"] });
+            let ceiling = units(if c["offer"].is_object() { &c["offer"]["ceiling"] } else { &v["offer"]["ceiling"] });
+            let w = |k: &str| c["wallet"][k].as_str().or(v["wallet"][k].as_str()).unwrap().to_string();
+            let wallet = WalletSnapshot { payees: vec![Payee { name: "Fixer".into(), account: "fixer.testnet".into() }], per_payment_cap: w("perPaymentCap"), left_today: w("leftToday") };
+            let mut rounds: Vec<(BidOffer, BidReply)> = vec![];
+            for (i, b) in c["bids"].as_array().unwrap().iter().enumerate() {
+                let s = |j: usize, d: &str| b[j].as_str().unwrap_or(d).to_string();
+                let bid = BidOffer { agent: "Fixer".into(), payee: s(1, "fixer.testnet"), github: s(2, "fixer-bot"), amount: units(&b[0]) };
+                let reply = answer_bid(target, ceiling, &wallet, &rounds, &bid).unwrap();
+                let want = &c["replies"][i];
+                assert_eq!((reply.kind, reply.amount.map(|a| a.to_string()), reply.reason.as_str()), (want[0].as_str().unwrap(), want[1].as_str().map(String::from), want[2].as_str().unwrap()), "{} bid {}", c["name"], i + 1);
+                rounds.push((bid, reply));
+            }
+        }
+        assert_eq!(format_usdc(1_234_567_890_000), "1,234,567.89");
+    }
+
+    #[test]
+    fn bids_are_answered_kept_from_other_agents_and_need_paid_work_and_writes() {
+        let dir = data_dir("bid");
+        let now = at("2026-12-21T10:00:00.000Z");
+        let file = dir.join("recordings/1761000000/notes.json");
+        set_wallet(&dir, Some(WalletSnapshot { payees: vec![Payee { name: "Fixer".into(), account: "fixer.testnet".into() }], per_payment_cap: "10000000".into(), left_today: "20000000".into() }));
+        let bid = |agent: &str, amount: &str| json!({ "op": "bid", "meetingId": "1761000000", "itemId": "a1", "agent": agent, "payee": "fixer.testnet", "github": "fixer-bot", "amount": amount });
+        assert!(dispatch_rw(&dir, &bid("Fixer", "12"), &now).unwrap_err().contains("isn't offered as paid work"));
+        notes_file::update(&file, |n| n["meeting"]["actionItems"][0]["paid"] = json!({ "offer": { "task": "Fix it", "repo": "o/r", "requiredChecks": ["test"], "target": "5000000", "ceiling": "8000000", "at": "t" } })).unwrap();
+        assert_eq!(dispatch(&dir, &bid("Fixer", "12"), false, &now).unwrap_err(), WRITES_OFF);
+
+        let first = dispatch_rw(&dir, &bid("Fixer", "12"), &now).unwrap();
+        assert_eq!((first["reply"].as_str(), first["amountUsdc"].as_str()), (Some("counter"), Some("5.00")));
+        // Another agent's bid is its own negotiation.
+        assert_eq!(dispatch_rw(&dir, &bid("Other", "4.50"), &now).unwrap()["reply"], "accept");
+        assert!(dispatch_rw(&dir, &bid("Fixer", "7"), &now).unwrap_err().contains("Other is already working on this item"));
+        let saved = read_notes(&dir);
+        let item = &saved["meeting"]["actionItems"][0];
+        assert_eq!(item["claimed"]["agent"], "Other");
+        assert_eq!(item["paid"]["rounds"].as_array().unwrap().len(), 2);
+        assert_eq!(item["paid"]["rounds"][1]["reply"]["amount"], "4500000");
+
+        // Agents never read the owner's target, most or anyone's bids.
+        let seen = dispatch_rw(&dir, &json!({ "op": "notes", "id": "1761000000" }), &now).unwrap();
+        let paid = &seen["meeting"]["actionItems"][0]["paid"];
+        assert_eq!(paid["offer"]["repo"], "o/r");
+        assert!(paid["offer"].get("ceiling").is_none() && paid["offer"].get("target").is_none() && paid.get("rounds").is_none(), "{paid}");
+
+        // Once held in escrow, completing needs the pull request's link.
+        notes_file::update(&file, |n| n["meeting"]["actionItems"][0]["paid"]["terms"] = json!({ "escrowId": "1761000000:job:a1:1" })).unwrap();
+        let done = |link: Option<&str>| dispatch_rw(&dir, &json!({ "op": "complete", "meetingId": "1761000000", "itemId": "a1", "agent": "Other", "link": link }), &now);
+        assert!(done(None).unwrap_err().contains("pull request"));
+        assert!(done(Some("https://example.com/x")).unwrap_err().contains("pull request"));
+        assert!(done(Some("https://github.com/o/r/pull/1")).is_ok());
+        set_wallet(&dir, None);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_bid_is_final_after_a_walk_away_and_needs_the_wallet() {
+        let dir = data_dir("bidend");
+        let now = at("x");
+        let file = dir.join("recordings/1761000000/notes.json");
+        notes_file::update(&file, |n| n["meeting"]["actionItems"][1]["paid"] = json!({ "offer": { "task": "T", "repo": "o/r", "requiredChecks": ["t"], "target": "5000000", "ceiling": "8000000", "at": "t" } })).unwrap();
+        let bid = |amount: &str| json!({ "op": "bid", "meetingId": "1761000000", "itemId": "a2", "agent": "Fixer", "payee": "fixer.testnet", "github": "fixer-bot", "amount": amount });
+        assert!(dispatch_rw(&dir, &bid("1"), &now).unwrap_err().contains("payee list"));
+        set_wallet(&dir, Some(WalletSnapshot { payees: vec![Payee { name: "Fixer".into(), account: "fixer.testnet".into() }], per_payment_cap: "10000000".into(), left_today: "20000000".into() }));
+        assert_eq!(dispatch_rw(&dir, &bid("12"), &now).unwrap()["reply"], "counter");
+        assert_eq!(dispatch_rw(&dir, &bid("9"), &now).unwrap()["reply"], "walk-away");
+        assert!(dispatch_rw(&dir, &bid("1"), &now).unwrap_err().contains("final answer"));
+        assert!(read_notes(&dir)["meeting"]["actionItems"][1].get("claimed").is_none());
+        set_wallet(&dir, None);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

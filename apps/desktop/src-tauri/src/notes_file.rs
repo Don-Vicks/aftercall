@@ -17,8 +17,8 @@ use serde_json::Value;
 const LOCK_STALE: Duration = Duration::from_secs(10);
 const LOCK_WAIT: Duration = Duration::from_secs(5);
 
-/// Action-item fields owned by the item's own commands (the checkbox and agents), not by whole-file saves.
-const ITEM_STATE: [&str; 3] = ["done", "claimed", "completed"];
+/// Action-item fields owned by the item's own commands (the checkbox, agents and `set_paid`), not by whole-file saves.
+const ITEM_STATE: [&str; 4] = ["done", "claimed", "completed", "paid"];
 
 /// Action-item fields owned by `edit_item` (your edits after signing), not by whole-file saves.
 const ITEM_EDIT: [&str; 4] = ["text", "owner", "due", "edited"];
@@ -229,6 +229,46 @@ pub fn edit_item(file: &Path, item_id: &str, draft: Option<ItemDraft>, at: &str)
 }
 
 /// Rewrites a JSON file under its lock (used when re-filing meetings under another project).
+/// The owner's change to an item's paid work: the offer, the escrow, the last check and the
+/// receipt. The bids stay as agents left them (`bid` in agents.rs). None withdraws the offer,
+/// refused once the price is held in escrow. Returns the saved notes.
+pub fn set_paid(file: &Path, item_id: &str, paid: Option<Value>) -> Result<String, String> {
+    with_lock(file, || {
+        let mut notes = read(file)?;
+        let item = notes["meeting"]["actionItems"]
+            .as_array_mut()
+            .and_then(|items| items.iter_mut().find(|i| i["id"] == item_id))
+            .and_then(Value::as_object_mut)
+            .ok_or("No such action item")?;
+        let rounds = item.get("paid").and_then(|p| p.get("rounds")).cloned();
+        // Held until the escrow was cancelled or given back; released money stays on record.
+        let held = item.get("paid").is_some_and(|p| p.get("terms").is_some() && !matches!(p["escrow"]["state"].as_str(), Some("cancelled" | "returned")));
+        match paid {
+            None if held => return Err("The price is held in escrow: cancel the escrow in your wallet first".into()),
+            None => {
+                item.remove("paid");
+            }
+            Some(mut p) => {
+                let obj = p.as_object_mut().ok_or("Bad paid work")?;
+                if !obj.get("offer").is_some_and(Value::is_object) {
+                    return Err("Paid work needs an offer".into());
+                }
+                if held && obj.get("terms") != item["paid"].get("terms") {
+                    return Err("The terms held in escrow can't change".into());
+                }
+                match rounds {
+                    Some(r) => obj.insert("rounds".into(), r),
+                    None => obj.remove("rounds"),
+                };
+                item.insert("paid".into(), p);
+            }
+        }
+        let text = serde_json::to_string_pretty(&notes).map_err(|e| e.to_string())?;
+        write_atomic(file, &text)?;
+        Ok(text)
+    })
+}
+
 pub fn update(file: &Path, change: impl FnOnce(&mut Value)) -> Result<(), String> {
     try_update(file, |v| {
         change(v);
@@ -378,6 +418,24 @@ mod tests {
         let item = &read(&file).unwrap()["meeting"]["actionItems"][0];
         assert_eq!(item["text"], "Send the new plan");
         assert!(item.get("edited").is_none() && item.get("due").is_none());
+    }
+
+    #[test]
+    fn the_owner_sets_paid_work_but_never_the_bids_or_held_terms() {
+        let rounds = json!([{ "agent": "Fixer", "reply": { "kind": "accept" } }]);
+        let file = temp_notes(&notes(json!([{ "id": "a1", "done": false, "paid": { "offer": { "task": "T" }, "rounds": rounds } }])));
+        let saved: Value = serde_json::from_str(&set_paid(&file, "a1", Some(json!({ "offer": { "task": "T" }, "rounds": [], "terms": { "amount": "1" } }))).unwrap()).unwrap();
+        assert_eq!(saved["meeting"]["actionItems"][0]["paid"]["rounds"], rounds);
+        assert!(set_paid(&file, "a1", Some(json!({ "offer": { "task": "T" }, "terms": { "amount": "2" } }))).unwrap_err().contains("can't change"));
+        assert!(set_paid(&file, "a1", None).unwrap_err().contains("held in escrow"));
+        // A whole-file save from the app's memory keeps the paid work on disk.
+        save(&file, &notes(json!([{ "id": "a1", "done": false }])).to_string()).unwrap();
+        assert_eq!(read(&file).unwrap()["meeting"]["actionItems"][0]["paid"]["terms"]["amount"], "1");
+        let file3 = temp_notes(&notes(json!([{ "id": "a1", "paid": { "offer": {}, "terms": {}, "escrow": { "state": "cancelled" } } }])));
+        assert!(set_paid(&file3, "a1", None).is_ok(), "a cancelled escrow can be withdrawn");
+        let file2 = temp_notes(&notes(json!([{ "id": "a1", "paid": { "offer": {} } }])));
+        let gone: Value = serde_json::from_str(&set_paid(&file2, "a1", None).unwrap()).unwrap();
+        assert!(gone["meeting"]["actionItems"][0].get("paid").is_none());
     }
 
     #[test]

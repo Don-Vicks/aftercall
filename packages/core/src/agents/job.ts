@@ -94,6 +94,53 @@ export function answerBid(offer: JobOffer, wallet: AgentWalletSnapshot, earlier:
   return no(`${formatUsdc(bid.amount)} USDC is more than the owner will pay for this item.`);
 }
 
+/** The offer as notes.json keeps it: amounts as base-unit strings, and when it was made. */
+export interface StoredJobOffer {
+  task: string;
+  repo: string;
+  requiredChecks: string[];
+  target: string;
+  ceiling: string;
+  at: string;
+}
+
+/** A bid and its answer as notes.json keeps them. */
+export interface StoredJobRound {
+  agent: string;
+  payee: string;
+  github: string;
+  amount: string;
+  reply: { kind: JobReply["kind"]; amount?: string; reason: string };
+  at: string;
+}
+
+export const storeOffer = (o: JobOffer, at: string): StoredJobOffer => ({ task: o.task, repo: o.repo, requiredChecks: [...o.requiredChecks], target: o.target.toString(), ceiling: o.ceiling.toString(), at });
+
+export const offerOf = (meetingId: string, itemId: string, s: StoredJobOffer): JobOffer => ({ meetingId, itemId, task: s.task, repo: s.repo, requiredChecks: s.requiredChecks, target: BigInt(s.target), ceiling: BigInt(s.ceiling) });
+
+export function roundOf(r: StoredJobRound): JobRound {
+  const bid = { agent: r.agent, payee: r.payee, github: r.github, amount: BigInt(r.amount) };
+  const reply: JobReply = r.reply.kind === "walk-away" ? { kind: "walk-away", reason: r.reply.reason } : { kind: r.reply.kind, amount: BigInt(r.reply.amount ?? "0"), reason: r.reply.reason };
+  return { bid, reply };
+}
+
+/** The accepted round, if one agent's bid was accepted. One per item: the app takes no bids after it. */
+export const acceptedRound = (rounds: StoredJobRound[] | undefined): StoredJobRound | undefined => rounds?.find((r) => r.reply.kind === "accept");
+
+/** Where a paid item stands, in a few words for its row. */
+export function paidStatus(p: { rounds?: StoredJobRound[]; terms?: JobTerms; escrow?: { state: string }; checked?: { checks: DealCheck[] }; receipt?: unknown }): string {
+  const deal = acceptedRound(p.rounds);
+  const price = deal ? `${formatUsdc(BigInt(deal.reply.amount ?? "0"))} USDC` : "";
+  if (p.receipt) return `Paid ${price} to ${deal?.agent ?? "the agent"}`;
+  if (p.escrow?.state === "parked") return `Over your caps: waiting for your wallet to hold ${price}`;
+  if (p.escrow?.state === "open") return `${price} held · waiting for ${deal?.agent} to confirm the terms`;
+  if (p.escrow?.state === "confirmed") return p.checked?.checks.every((c) => c.ok) ? `${price} held · the work passed every check` : `${price} held · ${deal?.agent} is working on it`;
+  if (p.escrow && ["cancelled", "returned"].includes(p.escrow.state)) return `Called off · ${price} went back to your agent wallet`;
+  if (deal) return `Agreed with ${deal.agent} at ${price} · hold it in escrow to start`;
+  const n = p.rounds?.length ?? 0;
+  return n === 0 ? "Offered as paid work · no bids yet" : `Offered as paid work · ${n} ${n === 1 ? "bid" : "bids"}`;
+}
+
 /** What both sides agree to. Only its hash goes on chain. */
 export interface JobTerms {
   v: 1;

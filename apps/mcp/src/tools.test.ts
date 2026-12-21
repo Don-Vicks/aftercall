@@ -4,7 +4,7 @@ import { createServer } from "node:net";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { PROJECT_OFF, WRITES_OFF, startFakeApp, type FakeApp } from "./fixture.ts";
-import { claimActionItem, completeActionItem, draftFollowUp, getMeeting, listActionItems, listMeetings, search } from "./tools.ts";
+import { bidOnActionItem, claimActionItem, completeActionItem, draftFollowUp, getMeeting, listActionItems, listMeetings, search } from "./tools.ts";
 import { NO_TOKEN, NOT_RUNNING, checkId, connectApp, socketPathFor, type AppChannel } from "./store.ts";
 
 // Every test goes through the real socket client (store.ts) to a stand-in for the app's agents socket.
@@ -303,4 +303,28 @@ test("your notes never reach an agent, whatever the tool", async () => {
     assert.doesNotMatch(text, /yourNotes|5a5a5a/);
   }
   assert.equal((await search(app, { query: "unsure about pricing" })).meetingsMatched, 0, "search doesn't look inside them either");
+});
+
+test("bid_on_action_item: countered once, then accepted, claiming the item; agents never see the budget", async () => {
+  const bid = (amount: string) => bidOnActionItem(app, { meetingId: "1761100000", itemId: "a2", agent: "Fixer", payee: "designer.testnet", github: "fixer-bot", amount });
+  const first = await bid("12");
+  assert.deepEqual([first.reply, first.amountUsdc], ["counter", "5.00"]);
+  const second = await bid("7");
+  assert.equal(second.reply, "accept");
+  await assert.rejects(bid("6"), /another agent|final answer/);
+  const item = (await getMeeting(app, { id: "1761100000" })).actionItems.find((a) => a.itemId === "a2")!;
+  assert.equal(item.claimed?.agent, "Fixer");
+  assert.deepEqual(item.paid, { task: "Ship the API fix", repo: "moonbeam/web", requiredChecks: ["test"], paid: false });
+  const listed = JSON.stringify(await listActionItems(app, { includeClaimed: true }));
+  assert.ok(!listed.includes("8000000") && !listed.includes("ceiling") && !listed.includes("rounds"), listed);
+  // The app keeps the bids.
+  assert.equal(fake.notes("1761100000").meeting.actionItems.find((a) => a.id === "a2")!.paid!.rounds!.length, 2);
+});
+
+test("bid_on_action_item: refused on an item that isn't paid work, from an unlisted account, or while agents only read", async () => {
+  await assert.rejects(bidOnActionItem(app, { meetingId: "1761100000", itemId: "a1", agent: "Fixer", payee: "designer.testnet", github: "fixer-bot", amount: "1" }), /isn't offered as paid work/);
+  const away = await bidOnActionItem(app, { meetingId: "1761100000", itemId: "a2", agent: "Fixer", payee: "drain.testnet", github: "fixer-bot", amount: "1" });
+  assert.equal(away.reply, "walk-away");
+  fake.setAllowWrites(false);
+  await assert.rejects(bidOnActionItem(app, { meetingId: "1761100000", itemId: "a2", agent: "Other", payee: "designer.testnet", github: "o", amount: "1" }), new RegExp(WRITES_OFF.slice(0, 30)));
 });
