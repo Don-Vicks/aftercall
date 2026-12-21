@@ -10,5 +10,7 @@
   <string>Aftercall reads the meeting you're recording from your calendar to name the notes and suggest who gets the recap. It never changes your calendar.</string>
   <key>NSCalendarsUsageDescription</key>
   <string>Aftercall reads the meeting you're recording from your calendar to name the notes and suggest who gets the recap. It never changes your calendar.</string>
+  <key>NSAppleEventsUsageDescription</key>
+  <string>Aftercall asks Mail to send a recap from your own email account, so the recap never passes through an Aftercall server.</string>
 </dict>
 </plist>

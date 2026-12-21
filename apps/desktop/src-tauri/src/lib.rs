@@ -6,6 +6,7 @@ mod calendar;
 mod capture;
 mod github;
 mod live_window;
+mod mail;
 mod near;
 mod nearai;
 mod notes_file;
@@ -959,6 +960,12 @@ fn slack_clear_webhook() -> Result<(), String> {
     slack::clear_webhook()
 }
 
+/// Sends a recap from the person's own Mail account on this Mac; no Aftercall server sees it.
+#[tauri::command]
+async fn mail_send_recap(to: String, subject: String, text: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || mail::send(&to, &subject, &text)).await.map_err(|e| e.to_string())?
+}
+
 /// Posts a recap's text to the webhook's channel. Only a recap card's Post to Slack button calls it.
 #[tauri::command]
 async fn slack_post_recap(text: String) -> Result<(), String> {
@@ -1395,6 +1402,7 @@ pub fn run() {
             nearai_clear_key,
             nearai_key_hint,
             nearai_check_key,
+            mail_send_recap,
             slack_set_webhook,
             slack_has_webhook,
             slack_clear_webhook,
