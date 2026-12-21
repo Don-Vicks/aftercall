@@ -1,5 +1,5 @@
-import { formatClock, formatUsdc, meetingIso, search as searchMeetings, type ActionItem, type FollowUp, type Meeting } from "@aftercall/core";
-import { claimItem, completeItem, draftItem, readAccess, readMeetings, readNotes, readProjects, type AppChannel, type DraftArgs, type StoredMeeting } from "./store.ts";
+import { formatClock, formatUsdc, jobTermsHash, meetingIso, search as searchMeetings, type ActionItem, type FollowUp, type Meeting } from "@aftercall/core";
+import { bidItem, claimItem, completeItem, draftItem, readAccess, readMeetings, readNotes, readProjects, type AppChannel, type BidArgs, type DraftArgs, type StoredMeeting } from "./store.ts";
 
 /**
  * The tools behind the MCP server, as plain functions over the channel to the app
@@ -81,6 +81,28 @@ function itemView(meetingId: string, m: Meeting, a: ActionItem) {
     completed: a.completed,
     /** Set when the person changed the item after the notes were signed. */
     edited: a.edited,
+    ...(a.paid ? { paid: paidView(a.paid) } : {}),
+  };
+}
+
+/**
+ * An item offered as paid work, as an agent may see it. The app never sends the owner's
+ * target, most or anyone's bids. Once the price is held, the terms are here to check
+ * against NEAR before confirming (docs/paid-action-items.md).
+ */
+function paidView(p: NonNullable<ActionItem["paid"]>) {
+  return {
+    task: p.offer.task,
+    repo: p.offer.repo,
+    requiredChecks: p.offer.requiredChecks,
+    ...(p.terms
+      ? {
+          terms: p.terms,
+          termsHash: jobTermsHash(p.terms),
+          escrow: p.escrow ? { id: p.terms.escrowId, state: p.escrow.state, contract: p.terms.contract, owner: p.terms.owner } : null,
+        }
+      : {}),
+    paid: !!p.receipt,
   };
 }
 
@@ -149,6 +171,10 @@ export async function claimActionItem(app: AppChannel, args: { meetingId: string
 
 export async function draftFollowUp(app: AppChannel, args: DraftArgs) {
   return { drafted: true, waitsForApproval: true, followUp: followUpView(await draftItem(app, args)) };
+}
+
+export async function bidOnActionItem(app: AppChannel, args: BidArgs) {
+  return await bidItem(app, args);
 }
 
 export async function completeActionItem(app: AppChannel, args: { meetingId: string; itemId: string; agent: string; note?: string; link?: string }) {

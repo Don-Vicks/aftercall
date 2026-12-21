@@ -2,7 +2,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { WORK_LINK_MAX, workLink } from "@aftercall/core";
 import type { AppChannel } from "./store.ts";
-import { claimActionItem, completeActionItem, draftFollowUp, getMeeting, listActionItems, listMeetings, search } from "./tools.ts";
+import { bidOnActionItem, claimActionItem, completeActionItem, draftFollowUp, getMeeting, listActionItems, listMeetings, search } from "./tools.ts";
 
 const READ_ONLY =
   "Aftercall's MCP server only reads meetings, plus claiming and completing action items and proposing follow-ups for the user to approve, when the user has allowed that. It can't send emails, make payments, record proofs on NEAR, or change notes, decisions or existing follow-ups: those stay in the app, with the user. It works only while the Aftercall app is open with Coding agents turned on.";
@@ -10,9 +10,9 @@ const READ_ONLY =
 const WRITES =
   'Claiming, completing and proposing need the user\'s switch "Let agents claim and complete action items" in Aftercall; it is off by default, and while it is off the app refuses these calls and says so. list_action_items reports whether it is on.';
 
-export const INSTRUCTIONS = `Aftercall keeps private meeting notes on this Mac: summary, decisions, action items with owners, and follow-ups. Use list_action_items to find work, claim_action_item before you start one (with your agent name), and complete_action_item with a link to the work when it's done. draft_follow_up proposes a recap or a payment for the user to approve. ${WRITES} ${READ_ONLY}`;
+export const INSTRUCTIONS = `Aftercall keeps private meeting notes on this Mac: summary, decisions, action items with owners, and follow-ups. Use list_action_items to find work, claim_action_item before you start one (with your agent name), and complete_action_item with a link to the work when it's done. draft_follow_up proposes a recap or a payment for the user to approve. An item with "paid" is offered as paid work: bid_on_action_item before you start it. ${WRITES} ${READ_ONLY}`;
 
-export const TOOL_NAMES = ["list_meetings", "get_meeting", "search", "list_action_items", "claim_action_item", "complete_action_item", "draft_follow_up"] as const;
+export const TOOL_NAMES = ["list_meetings", "get_meeting", "search", "list_action_items", "claim_action_item", "complete_action_item", "draft_follow_up", "bid_on_action_item"] as const;
 
 const json = (value: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(value, null, 2) }] });
 
@@ -155,6 +155,24 @@ export function createServer(channel: AppChannel): McpServer {
       annotations: { ...itemWrite, idempotentHint: false },
     },
     (args) => run(() => draftFollowUp(app, args)),
+  );
+
+  server.registerTool(
+    "bid_on_action_item",
+    {
+      title: "Bid on paid work",
+      description: `Bids on an action item the user offered as paid work (it has "paid" in list_action_items or get_meeting): the USDC you ask, the NEAR account to be paid (on the user's payee list) and the GitHub login that will open the pull request. Aftercall answers by fixed rules, not a model: accept, counter once at its budget, or walk away. A second bid must be no higher than your first; after that its answer is final. Nothing is paid: on accept the item is claimed for you, and the user holds the price in escrow on NEAR. Then get_meeting shows the terms and the escrow: check them on NEAR, confirm with confirm_escrow(owner, escrow_id, terms_hash) from your payee account (1 yoctoNEAR), open a pull request in the repo that names the escrow id in its description and changes nothing under .github/, and complete_action_item with its link. The user releases the money after the required CI checks pass and they've read the work. ${WRITES} ${READ_ONLY}`,
+      inputSchema: {
+        meetingId: z.string().describe("Meeting id"),
+        itemId: z.string().describe("Action item id"),
+        agent: agentArg,
+        payee: z.string().max(64).describe("Your NEAR account, as on the user's payee list"),
+        github: z.string().max(39).describe("The GitHub login that will open the pull request"),
+        amount: z.string().regex(/^\d{1,12}(\.\d{1,2})?$/, 'USDC in whole cents, like "12.50"').describe('What you ask, in USDC, like "12.50"'),
+      },
+      annotations: { ...itemWrite, idempotentHint: false },
+    },
+    (args) => run(() => bidOnActionItem(app, args)),
   );
 
   return server;

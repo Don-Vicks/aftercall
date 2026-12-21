@@ -11,7 +11,7 @@ import type { ActionItem, FollowUp, Meeting } from "@aftercall/core";
  * line, each carrying the token shown on that screen
  * (apps/desktop/src-tauri/src/agents.rs):
  *
- *   → {"token":"…","op":"projects"|"meetings"|"notes"|"access"|"claim"|"complete"|"draft", ...args}
+ *   → {"token":"…","op":"projects"|"meetings"|"notes"|"access"|"claim"|"complete"|"draft"|"bid", ...args}
  *   ← {"ok":true,"result":…} or {"ok":false,"error":"…"}
  *
  * Meetings in projects the user keeps from agents are neither listed nor readable; the
@@ -154,6 +154,21 @@ export interface DraftArgs {
 /** Adds one follow-up marked as proposed by `agent`; the app checks it and stamps the time. */
 export async function draftItem(app: AppChannel, args: DraftArgs): Promise<FollowUp> {
   return ((await app("draft", { ...args })) as { followUp: FollowUp }).followUp;
+}
+
+/** A bid on an action item offered as paid work. Amount in USDC, like "12.50". */
+export interface BidArgs {
+  meetingId: string;
+  itemId: string;
+  agent: string;
+  payee: string;
+  github: string;
+  amount: string;
+}
+
+/** The app's answer to a bid, by fixed rules: accept, counter once, or walk away. It pays nothing. */
+export async function bidItem(app: AppChannel, args: BidArgs): Promise<{ reply: "accept" | "counter" | "walk-away"; amountUsdc: string | null; reason: string; next: string }> {
+  return (await app("bid", { ...args })) as { reply: "accept" | "counter" | "walk-away"; amountUsdc: string | null; reason: string; next: string };
 }
 
 /** Completes one action item for `agent`, with an optional note and link to the work; the app stamps the time. */

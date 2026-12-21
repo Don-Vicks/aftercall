@@ -3,7 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { workLink, type ActionItem, type FollowUp, type Meeting } from "@aftercall/core";
+import { answerBid, roundOf, workLink, type ActionItem, type FollowUp, type Meeting } from "@aftercall/core";
 import type { NotesFile } from "./store.ts";
 
 /**
@@ -79,7 +79,13 @@ function fixtureMeetings(): Map<string, NotesFile> {
     decisions: ["Ship the release on Thursday"],
     actionItems: [
       { id: "a1", text: "Write the release notes", owner: "Sam", done: false },
-      { id: "a2", text: "Ship the API fix", owner: "You", done: false },
+      {
+        id: "a2",
+        text: "Ship the API fix",
+        owner: "You",
+        done: false,
+        paid: { offer: { task: "Ship the API fix", repo: "moonbeam/web", requiredChecks: ["test"], target: "5000000", ceiling: "8000000", at: "2026-10-22T10:00:00.000Z" } },
+      },
     ],
     followUps: [],
     transcript: [{ at: 5, speaker: "others", text: "The release goes out Thursday" }],
@@ -150,9 +156,9 @@ function handle(store: Map<string, NotesFile>, req: Req, allowWrites: boolean, s
       return [...store.entries()]
         .filter(([, notes]) => reachable(notes.meeting))
         .sort((a, b) => Number(b[0]) - Number(a[0]))
-        .map(([id, notes]) => ({ id, notes }));
+        .map(([id, notes]) => ({ id, notes: forAgents(notes) }));
     case "notes":
-      return notesOf(req.id);
+      return forAgents(notesOf(req.id));
     case "access":
       return { allowWrites, allProjects: !names };
     case "claim": {
@@ -195,6 +201,29 @@ function handle(store: Map<string, NotesFile>, req: Req, allowWrites: boolean, s
       meeting.followUps.push(followUp);
       return { drafted: true, followUp };
     }
+    case "bid": {
+      if (!allowWrites) throw new Error(WRITES_OFF);
+      const { item, agent } = openItem(req, (by) => `${by} is already working on this item`);
+      if (!item.paid) throw new Error("This action item isn't offered as paid work");
+      const rounds = (item.paid.rounds ??= []);
+      if (rounds.some((x) => x.reply.kind === "accept")) throw new Error("This item was agreed with another agent");
+      const m = /^(\d{1,12})(?:\.(\d{1,6}))?$/.exec(String(r(req.amount)).trim());
+      const amount = m ? BigInt(m[1]) * 1_000_000n + BigInt((m[2] ?? "").padEnd(6, "0")) : 0n;
+      const bid = { agent, payee: String(r(req.payee)).trim(), github: String(r(req.github)).trim(), amount };
+      const offer = { meetingId: String(req.meetingId), itemId: item.id, ...item.paid.offer, target: BigInt(item.paid.offer.target), ceiling: BigInt(item.paid.offer.ceiling) };
+      const wallet = { payees: PAYEES, perPaymentCap: PER_PAYMENT_CAP.toString(), leftToday: LEFT_TODAY.toString() };
+      let reply;
+      try {
+        reply = answerBid(offer, wallet, rounds.filter((x) => x.agent === agent).map(roundOf), bid);
+      } catch {
+        throw new Error("You've had Aftercall's final answer on this item.");
+      }
+      const at = now();
+      const amountOf = reply.kind === "walk-away" ? undefined : reply.amount.toString();
+      rounds.push({ ...bid, amount: amount.toString(), reply: { kind: reply.kind, ...(amountOf ? { amount: amountOf } : {}), reason: reply.reason }, at });
+      if (reply.kind === "accept") item.claimed ??= { agent, at };
+      return { reply: reply.kind, amountUsdc: amountOf ? (Number(amountOf) / 1e6).toFixed(2) : null, reason: reply.reason, next: "" };
+    }
     case "complete": {
       if (!allowWrites) throw new Error(WRITES_OFF);
       const { item, agent } = openItem(req, (by) => `Claimed by ${by}; only that agent can complete it`);
@@ -211,6 +240,18 @@ function handle(store: Map<string, NotesFile>, req: Req, allowWrites: boolean, s
     default:
       throw new Error("Unknown request");
   }
+}
+
+/** The notes as the app sends them to agents: no paid item's target, most or bids. */
+function forAgents(notes: NotesFile): NotesFile {
+  const copy = structuredClone(notes);
+  for (const a of copy.meeting.actionItems) {
+    if (!a.paid) continue;
+    delete a.paid.rounds;
+    delete (a.paid.offer as Partial<typeof a.paid.offer>).target;
+    delete (a.paid.offer as Partial<typeof a.paid.offer>).ceiling;
+  }
+  return copy;
 }
 
 /**
