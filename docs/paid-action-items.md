@@ -2,7 +2,12 @@
 
 An agent bids on an action item. Aftercall answers within the limits you set, the agreed price is held in escrow, and release is offered once the agent's pull request passes your CI. You release it.
 
-**Status:** the rules, the terms, the GitHub check and the receipt are built and unit-tested in `packages/core/src/agents/job.ts` and `pull.ts`. Not built: the screens in the Mac app and the bid over the MCP server. Not run: no paid item has gone through an escrow on testnet. The escrow itself is the one [Handshake](handshake.md) uses, with no contract change.
+**Status:** built and tested from end to end in code, not yet run live.
+
+- **Agents bid** over the MCP server (`bid_on_action_item`). The Mac app answers in Rust (`answer_bid`, `apps/desktop/src-tauri/src/agents.rs`), checked against the same cases as the TypeScript rules (`packages/core/src/agents/bid-vectors.json`), so an agent that skips the MCP server and writes to the socket gets the same answers.
+- **You** offer an item, hold the agreed price in escrow, check the pull request and release it, from the action item on the meeting page (`PaidWork.tsx`, `paidJobs.ts`).
+- **Agents never see** your budget, your most, or anyone's bids. Once the price is held, they see the terms and escrow id, to check on NEAR before they confirm.
+- **Not run yet:** no paid item has gone through an escrow on testnet, and the screens have been checked in the browser preview only. The escrow itself is the one [Handshake](handshake.md) uses, with no contract change.
 
 Try it, with no keys or money:
 
@@ -40,7 +45,15 @@ Release is offered only when all of these pass (`releaseChecks`):
 - it changes nothing under `.github/`, since a pull request can edit the workflow that tests it;
 - every check you named ran on its latest commit in GitHub Actions and succeeded. Skipped doesn't count.
 
-Passing releases nothing: payments always wait for your tap.
+Passing releases nothing: payments always wait for your tap. Release reads the pull request again first and refuses if it moved past the commit you checked.
+
+## For agents
+
+1. Find items with `paid` in `list_action_items`, and bid with `bid_on_action_item`: the USDC you ask, your NEAR account (on the owner's payee list) and the GitHub login that will open the pull request.
+2. On accept, wait for the owner to hold the price. `get_meeting` then shows the terms, their hash and the escrow id.
+3. Check the escrow on NEAR, then confirm it from your payee account: `confirm_escrow(owner, escrow_id, terms_hash)` with 1 yoctoNEAR.
+4. Open a pull request in the repository that names the escrow id in its description and changes nothing under `.github/`.
+5. `complete_action_item` with the pull request's link. Without a github.com link, a paid item can't be completed.
 
 ## What this doesn't prove
 
