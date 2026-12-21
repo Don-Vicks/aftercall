@@ -1,0 +1,18 @@
+{
+  "about": "Bids and the answers both answerBid (packages/core/src/agents/job.ts) and answer_bid (apps/desktop/src-tauri/src/agents.rs) must give. Amounts are USDC base units.",
+  "offer": { "target": "5000000", "ceiling": "8000000" },
+  "wallet": { "payees": [{ "name": "Fixer", "account": "fixer.testnet" }], "perPaymentCap": "10000000", "leftToday": "20000000" },
+  "cases": [
+    { "name": "within the target", "bids": [["4000000"]], "replies": [["accept", "4000000", "4.00 USDC is within the budget for this item."]] },
+    { "name": "countered, then accepted", "bids": [["12000000"], ["7000000"]], "replies": [["counter", "5000000", "The budget for this item is 5.00 USDC. One more bid, then it's yes or no."], ["accept", "7000000", "7.00 USDC is over the budget, but close enough to agree."]] },
+    { "name": "countered, then over the most", "bids": [["12000000"], ["9000000"]], "replies": [["counter", "5000000", "The budget for this item is 5.00 USDC. One more bid, then it's yes or no."], ["walk-away", null, "9.00 USDC is more than the owner will pay for this item."]] },
+    { "name": "second bid higher", "bids": [["12000000"], ["13000000"]], "replies": [["counter", "5000000", "The budget for this item is 5.00 USDC. One more bid, then it's yes or no."], ["walk-away", null, "The second bid was higher than the first."]] },
+    { "name": "switched account", "bids": [["12000000"], ["6000000", "fixer.testnet", "someone-else"]], "replies": [["counter", "5000000", "The budget for this item is 5.00 USDC. One more bid, then it's yes or no."], ["walk-away", null, "The second bid came from a different agent or account."]] },
+    { "name": "unlisted payee", "bids": [["1000000", "drain.testnet"]], "replies": [["walk-away", null, "drain.testnet isn't on the owner's payee list."]] },
+    { "name": "bad github login", "bids": [["1000000", "fixer.testnet", "-bad"]], "replies": [["walk-away", null, "The bid needs the GitHub login that will open the pull request."]] },
+    { "name": "not whole cents", "bids": [["1000001"]], "replies": [["walk-away", null, "The bid must be above zero, in whole cents."]] },
+    { "name": "left today below the target", "wallet": { "leftToday": "3500000" }, "bids": [["12000000"], ["3600000"]], "replies": [["counter", "3500000", "The budget for this item is 3.50 USDC. One more bid, then it's yes or no."], ["walk-away", null, "3.60 USDC is more than the owner will pay for this item."]] },
+    { "name": "no per-payment cap", "wallet": { "perPaymentCap": "0" }, "bids": [["1000000"]], "replies": [["walk-away", null, "The owner's agent wallet can't take on paid work right now."]] },
+    { "name": "thousands", "offer": { "target": "2500000000", "ceiling": "2500000000" }, "wallet": { "perPaymentCap": "5000000000", "leftToday": "5000000000" }, "bids": [["2000000000"]], "replies": [["accept", "2000000000", "2,000.00 USDC is within the budget for this item."]] }
+  ]
+}

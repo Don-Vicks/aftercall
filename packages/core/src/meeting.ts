@@ -6,6 +6,8 @@
 
 import type { Attendee } from "./calendar.ts";
 import type { Network } from "./network.ts";
+import type { JobReceipt, JobTerms, StoredJobOffer, StoredJobRound } from "./agents/job.ts";
+import type { DealCheck } from "./followups/deal.ts";
 
 export type Speaker = "you" | "others";
 
@@ -44,6 +46,25 @@ export interface ActionItem {
    * differ from the model's signed item (notes.action_items). Absent once it matches again.
    */
   edited?: ItemEdit;
+  /**
+   * Set when you offered the item as paid work (docs/paid-action-items.md). Agents add bids
+   * through the app (`bid`); you set everything else. Agents never see your target or most.
+   */
+  paid?: PaidWork;
+}
+
+/** A paid action item, from your offer to the receipt. Amounts are USDC base units as strings. */
+export interface PaidWork {
+  offer: StoredJobOffer;
+  /** Every bid and the app's answer, oldest first. Written only by the app's agent channel. */
+  rounds?: StoredJobRound[];
+  /** Set when you held the agreed price in escrow. */
+  terms?: JobTerms;
+  escrow?: { state: EscrowState; on: NearPlace; ref?: string; releasedRef?: string };
+  /** The last check of the agent's pull request, and when. */
+  checked?: { at: string; pull: string; commit: string; checks: DealCheck[] };
+  /** Kept once the money was released. */
+  receipt?: JobReceipt;
 }
 
 export type EditedField = "text" | "owner" | "due";

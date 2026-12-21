@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { EscrowView } from "../followups/deal.ts";
 import { NETWORK_CONFIG } from "../network.ts";
-import { answerBid, checkJobEscrow, jobReceipt, jobTerms, jobTermsHash, offerProblem, openJobArgs, receiptIntact, releaseChecks, type JobBid, type JobOffer, type JobRound } from "./job.ts";
+import { acceptedRound, answerBid, checkJobEscrow, offerOf, paidStatus, roundOf, storeOffer, jobReceipt, jobTerms, jobTermsHash, offerProblem, openJobArgs, receiptIntact, releaseChecks, type JobBid, type JobOffer, type JobRound } from "./job.ts";
 import { jobsNamed, pullChecks, readPull, type PullEvidence } from "./pull.ts";
 
 const usdc = (n: number) => BigInt(Math.round(n * 1e6));
@@ -165,4 +165,33 @@ test("a receipt needs passed checks and a release, and shows tampering", () => {
   assert.equal(receiptIntact({ ...r, releasedTx: "Tx2" }), false);
   assert.throws(() => jobReceipt(terms, [round], checks, pull(), { state: "confirmed", tx: "Tx1" }), /wasn't released/);
   assert.throws(() => jobReceipt(terms, [round], releaseChecks(terms, escrow(), pull({ runs: [] })), pull(), { state: "released", tx: "Tx1" }), /CI: test/);
+});
+
+test("the shared bid cases give the answers the Mac app's Rust gives too", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const v = JSON.parse(await readFile(new URL("./bid-vectors.json", import.meta.url), "utf8"));
+  for (const c of v.cases) {
+    const o = { ...offer, target: BigInt(c.offer?.target ?? v.offer.target), ceiling: BigInt(c.offer?.ceiling ?? v.offer.ceiling) };
+    const w = { ...v.wallet, ...c.wallet };
+    const rounds: JobRound[] = [];
+    c.bids.forEach(([amount, payee, github]: string[], i: number) => {
+      const b = { agent: "Fixer", payee: payee ?? "fixer.testnet", github: github ?? "fixer-bot", amount: BigInt(amount) };
+      const reply = answerBid(o, w, rounds, b);
+      const [kind, value, reason] = c.replies[i];
+      assert.deepEqual(reply, kind === "walk-away" ? { kind, reason } : { kind, amount: BigInt(value), reason }, `${c.name}, bid ${i + 1}`);
+      rounds.push({ bid: b, reply });
+    });
+  }
+});
+
+test("stored offers and rounds read back as the rules take them", () => {
+  const s = storeOffer(offer, "2026-12-21T10:00:00Z");
+  assert.deepEqual(offerOf(offer.meetingId, offer.itemId, s), offer);
+  assert.equal(s.ceiling, "8000000");
+  const stored = { agent: "Fixer", payee: "fixer.testnet", github: "fixer-bot", amount: "7000000", reply: { kind: "accept" as const, amount: "7000000", reason: "ok" }, at: "t" };
+  assert.deepEqual(roundOf(stored), { bid: bid(7), reply: { kind: "accept", amount: usdc(7), reason: "ok" } });
+  assert.equal(acceptedRound([{ ...stored, reply: { kind: "counter", amount: "5000000", reason: "" } }, stored]), stored);
+  assert.equal(paidStatus({ rounds: [stored] }), "Agreed with Fixer at 7.00 USDC · hold it in escrow to start");
+  assert.equal(paidStatus({}), "Offered as paid work · no bids yet");
+  assert.equal(paidStatus({ rounds: [stored], escrow: { state: "open" } }), "7.00 USDC held · waiting for Fixer to confirm the terms");
 });
