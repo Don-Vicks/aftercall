@@ -74,7 +74,7 @@ Only a hash goes on chain, never the meeting. Anyone can re-check a proof link i
 ## The servers in between
 
 - **The backend:**
-  - It sends recaps through Resend and keeps nothing of them.
+  - It sends recaps through Resend only if you turn that on; by default they go from your own Mail account and never reach it. It keeps nothing of them.
   - It keeps claim links only as a token hash and an amount.
   - It hands out the shared tester key under install, total and per-address limits.
   - Code: `apps/backend`.

@@ -37,7 +37,7 @@ import { parseUsdcInput } from "./WalletScreen";
 import { explorerTx, near } from "./near";
 import { isDesktop } from "./recorder";
 import { HAS_BACKEND } from "./backend";
-import { recapAgentWork } from "./RecapSettings";
+import { recapAgentWork, recapVia } from "./RecapSettings";
 import { useSlackConnected } from "./slack";
 import { TimeChip } from "./Quote";
 
@@ -475,6 +475,8 @@ function EmailRow({ f, c }: { f: EmailFollowUp; c: RowContext }) {
     });
     if (ok) post();
   };
+  // From Mail on this Mac unless you chose Aftercall in Settings; null where neither can send.
+  const via = recapVia();
   /** A sent recap again, as it reads now: edits made since are in it, marked. Same undo window as the first send. */
   const sendAgain = async () => {
     const ok = await confirm({
@@ -539,7 +541,7 @@ function EmailRow({ f, c }: { f: EmailFollowUp; c: RowContext }) {
             <Button variant="quiet" size="sm" onClick={() => h.onDraft(f.id)}>
               Draft in Mail
             </Button>
-            {HAS_BACKEND && f.to && (
+            {via && f.to && (
               <Button variant="quiet" size="sm" onClick={sendAgain}>
                 Send again
               </Button>
@@ -648,14 +650,14 @@ function EmailRow({ f, c }: { f: EmailFollowUp; c: RowContext }) {
             {f.error && <p className="selectable m-0 text-record">{f.error}</p>}
             {slackError && <p className="selectable m-0 text-record">{slackError}</p>}
             <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-              <WhatLeavesNote w={emailWhatLeaves(c.meeting, f, { backend: HAS_BACKEND, agentWork: recapAgentWork(), slack: canPost })} />
+              <WhatLeavesNote w={emailWhatLeaves(c.meeting, f, { backend: via === "aftercall", mail: via === "mail", agentWork: recapAgentWork(), slack: canPost })} />
               <span className="ml-auto flex flex-wrap justify-end gap-2">
                 <Button variant="quiet" onClick={() => c.dismiss(f)}>
                   Dismiss
                 </Button>
-                {HAS_BACKEND && (
+                {via && (
                   <Button variant="quiet" onClick={send} disabled={!f.to}>
-                    Send through Aftercall
+                    {via === "mail" ? "Send from Mail" : "Send through Aftercall"}
                   </Button>
                 )}
                 {/* To the channel of the webhook in Settings; it needs no address. */}

@@ -150,11 +150,11 @@ function followUpEntries(f: FollowUp, network: Network | null): TrailEntry[] {
     if (f.status === "sent")
       out.push({
         id: `${f.id}-sent`,
-        what: `Recap sent to ${f.to || f.toName} through Aftercall`,
-        detail: f.ref ? `Resend email id ${f.ref}` : undefined,
+        what: `Recap sent to ${f.to || f.toName} ${f.sentVia === "mail" ? "from your Mail" : "through Aftercall"}`,
+        detail: f.sentVia === "mail" ? "From your own email account, through your mail provider" : f.ref ? `Resend email id ${f.ref}` : undefined,
         when: f.doneAt,
         who: approver(f),
-        kept: "Resend keeps sent mail. Aftercall's backend keeps a count",
+        kept: f.sentVia === "mail" ? "Your mail provider keeps it, like any mail you send. No Aftercall server saw it" : "Resend keeps sent mail. Aftercall's backend keeps a count",
       });
     return out;
   }

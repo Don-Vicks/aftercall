@@ -78,8 +78,8 @@ export default function Download() {
               <p className={`${d.lede} enter`} style={vars({ d: "80ms", dur: "360ms" })}>
                 {HAS_DOWNLOAD ? (
                   <>
-                    A build for early testers. Notes are real; money isn&apos;t: payments run on NEAR testnet with test USDC. Recaps open in your own
-                    Mail app, or go through Aftercall when you choose Send.
+                    A build for early testers. Notes are real; money isn&apos;t: payments run on NEAR testnet with test USDC. Recaps go from your own
+                    Mail account, as a draft or sent for you; no Aftercall server sees them.
                   </>
                 ) : (
                   <>

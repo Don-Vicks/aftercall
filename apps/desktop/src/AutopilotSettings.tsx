@@ -5,7 +5,7 @@ import { UNDO_SECONDS, formatUsdc, type AutopilotRules } from "@aftercall/core";
 import { loadRules, saveRules } from "./autopilot";
 import { near } from "./near";
 import { isDesktop } from "./recorder";
-import { HAS_BACKEND } from "./backend";
+import { recapVia } from "./RecapSettings";
 import { Card, Field, Input, SectionTitle, Toggle, enter, exit } from "./ui";
 import { Why, grow } from "./SettingsParts";
 
@@ -21,6 +21,8 @@ export function AutopilotSettings() {
   const [domains, setDomains] = useState(rules.recapDomains.join(", "));
   /** The switch for recaps; off saves no domains (always ask), and the typed ones come back when it's on again. */
   const [recapsOn, setRecapsOn] = useState(rules.recapDomains.length > 0);
+  // From Mail on this Mac, or through Aftercall if chosen in Recaps; null where neither can send.
+  const canSend = recapVia();
   /** The contract's per-payment cap, when NEAR is connected. */
   const [cap, setCap] = useState<bigint | null>(null);
   const still = useReducedMotion();
@@ -70,17 +72,17 @@ export function AutopilotSettings() {
             <span className="flex min-w-0 flex-1 flex-col gap-0.5">
               <span className="t-title">Send recaps to your team</span>
               <span className="text-[13px] leading-[19px] text-ink-2">
-                {!HAS_BACKEND
-                  ? "Needs Send through Aftercall, which this build doesn't have. Recaps wait for you to draft them in Mail."
+                {!canSend
+                  ? "Needs the Mac app, which sends them from your Mail. Recaps wait for you to draft them in Mail."
                   : recapsOn
-                    ? "Recaps to these email domains go out by themselves."
+                    ? `Recaps to these email domains go out by themselves, ${canSend === "mail" ? "from your own Mail account" : "through Aftercall"}.`
                     : "Off. Every recap waits for you."}
               </span>
             </span>
             <Toggle
               aria-label="Send recaps to your team"
-              checked={recapsOn && HAS_BACKEND}
-              disabled={!HAS_BACKEND}
+              checked={recapsOn && !!canSend}
+              disabled={!canSend}
               onChange={(on) => {
                 setRecapsOn(on);
                 update({ ...rules, recapDomains: on ? parseDomains(domains) : [] });

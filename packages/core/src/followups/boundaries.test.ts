@@ -49,6 +49,13 @@ test("Draft in Mail stays off Aftercall's servers; Send through Aftercall names 
   assert.doesNotMatch(emailWhatLeaves(meeting, email, { backend: false }).details.join(" "), /Resend|backend/);
 });
 
+test("with Send from Mail, the recap goes from the person's own account and no Aftercall server is named", () => {
+  const w = emailWhatLeaves(meeting, email, { backend: false, mail: true });
+  assert.match(w.details.join(" "), /Send from Mail sends it from your own Mail account on your Mac, through your own mail provider, and so do autopilot and approvals on your phone; Aftercall's servers never see it\./);
+  assert.doesNotMatch(w.details.join(" "), /Resend|backend/);
+  assert.equal(w.summary, "No Aftercall server sees it.");
+});
+
 test("with Slack connected, a recap's what-leaves says the recap text goes to the webhook's channel, and the transcript and audio don't", () => {
   const w = emailWhatLeaves(meeting, email, { backend: false, slack: true });
   assert.ok(w.details.includes(SLACK_WHAT_LEAVES));

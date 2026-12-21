@@ -114,7 +114,7 @@ function followUpOf(f: FollowUp): ExportFollowUp {
   if (f.kind === "email") {
     const title = `Recap to ${f.toName || "someone"}`;
     const slack = f.slackPostedAt ? `Posted to Slack at ${f.slackPostedAt}` : "";
-    if (f.status === "sent") return { title, status: `${at("Sent")}${auto}${slack ? `. ${slack}` : ""}` };
+    if (f.status === "sent") return { title, status: `${at(f.sentVia === "mail" ? "Sent from Mail" : "Sent")}${auto}${slack ? `. ${slack}` : ""}` };
     if (f.status === "sending") return { title, status: "Sending" };
     if (f.status === "failed") return { title, status: `Didn't send${slack ? `. ${slack}` : ""}` };
     if (f.autopilotAt) return { title, status: "Waiting for autopilot to send it" };

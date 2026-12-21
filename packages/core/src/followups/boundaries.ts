@@ -32,7 +32,7 @@ const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : 
 export function emailWhatLeaves(
   meeting: Pick<Meeting, "decisions" | "actionItems">,
   f: Pick<EmailFollowUp, "to">,
-  opts: { backend: boolean; agentWork?: boolean; slack?: boolean },
+  opts: { backend: boolean; agentWork?: boolean; slack?: boolean; /** Send goes from the person's own Mail account on their Mac. */ mail?: boolean },
 ): WhatLeaves {
   const open = meeting.actionItems.filter((a) => !a.done).length;
   const work = opts.agentWork ? agentWorkItems(meeting) : [];
@@ -45,9 +45,10 @@ export function emailWhatLeaves(
     `The recap holds the summary, ${count(meeting.decisions.length, "decision", "decisions")}, ${count(open, "open action item", "open action items")}${agents} and a footer on what was checked. It goes ${to}.`,
     "Draft in Mail opens it in your own mail app; Aftercall's servers never see it.",
   ];
+  if (opts.mail) details.push("Send from Mail sends it from your own Mail account on your Mac, through your own mail provider, and so do autopilot and approvals on your phone; Aftercall's servers never see it.");
   if (opts.backend) details.push("Send through Aftercall passes it through Aftercall's backend, in memory for this one request, then Resend, which keeps sent mail under its own policy.");
   if (opts.slack) details.push(SLACK_WHAT_LEAVES);
-  return { summary: "Draft in Mail keeps it on this Mac.", details };
+  return { summary: opts.mail && !opts.backend ? "No Aftercall server sees it." : "Draft in Mail keeps it on this Mac.", details };
 }
 
 /**

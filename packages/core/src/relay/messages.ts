@@ -153,8 +153,10 @@ const clip = (s: string, n: number) => {
 };
 
 export interface ItemOptions {
-  /** Whether this build sends recaps through Aftercall's backend (`HAS_BACKEND`). */
+  /** Whether sending a recap goes through Aftercall's backend (`HAS_BACKEND`, and Mail not chosen). */
   backend: boolean;
+  /** Whether sending a recap goes from the owner's own Mail account on the Mac. */
+  mail?: boolean;
   /** Whether this build can make claim links. */
   claimLinks?: boolean;
   /** The listed payee's payout on another chain, as `routeFor` gives it. */
@@ -191,7 +193,7 @@ export function toPendingItem(meeting: Pick<Meeting, "id" | "title" | "startedAt
     ...(opts.sample ? { sample: true } : {}),
   };
   if (f.kind === "email") {
-    return { ...base, kind: "email", to: f.to.trim(), toName: clip(f.toName, 80), subject: clip(f.subject, 200), whatLeaves: emailWhatLeaves(meeting, f, { backend: opts.backend }) };
+    return { ...base, kind: "email", to: f.to.trim(), toName: clip(f.toName, 80), subject: clip(f.subject, 200), whatLeaves: emailWhatLeaves(meeting, f, { backend: opts.backend, mail: opts.mail }) };
   }
   const route = f.payeeListed && opts.route ? opts.route : null;
   return {
