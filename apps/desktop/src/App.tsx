@@ -53,6 +53,8 @@ import { Onboarding, needsOnboarding } from "./Onboarding";
 import { eventTitles } from "./calendar";
 import { AgentsScreen } from "./AgentsScreen";
 import { agentsApi } from "./agents";
+import { checkJob, holdJob, refreshJob, releaseJob, savePaidWork } from "./paidJobs";
+import type { PaidAction } from "./PaidWork";
 import { openSample } from "./sampleRecordings";
 import { CommandPalette } from "./CommandPalette";
 import { ProjectScreen } from "./ProjectScreen";
@@ -543,6 +545,45 @@ export default function App() {
   };
 
   /**
+   * Your paid-work step on an action item (PaidWork.tsx): offer, withdraw, hold in escrow,
+   * refresh, check or release. Shown at once; for real meetings saved through
+   * `set_paid_work`, which keeps agents' bids. In the preview and on the sample, only offering
+   * and withdrawing work: escrow needs the Mac app and a meeting whose proof is on NEAR.
+   */
+  const runPaid = async (meetingId: string, itemId: string, action: PaidAction): Promise<void> => {
+    const meeting = meetings[meetingId];
+    const item = meeting?.actionItems.find((a) => a.id === itemId);
+    if (!meeting || !item) return;
+    const real = isDesktop && !!saved[meetingId];
+    if (!real && action.kind !== "offer" && action.kind !== "withdraw") {
+      toast({ text: "Holding paid work in escrow needs the Mac app and a meeting whose proof is on NEAR. The sample meeting has neither." });
+      return;
+    }
+    const next =
+      action.kind === "offer"
+        ? action.paid
+        : action.kind === "withdraw"
+          ? null
+          : action.kind === "hold"
+            ? await holdJob(meeting, item, saved[meetingId])
+            : action.kind === "refresh"
+              ? await refreshJob(item)
+              : action.kind === "check"
+                ? await checkJob(item)
+                : await releaseJob(item);
+    update(meetingId, (m) => ({ ...m, actionItems: m.actionItems.map((a) => (a.id === itemId ? { ...a, paid: next ?? undefined } : a)) }));
+    if (real) {
+      try {
+        applyDiskNotes(meetingId, await savePaidWork(meetingId, itemId, next));
+      } catch (e) {
+        update(meetingId, (m) => ({ ...m, actionItems: m.actionItems.map((a) => (a.id === itemId ? item : a)) }));
+        throw new Error(`Couldn't save it: ${e instanceof Error ? e.message : String(e)}`);
+      }
+      if (action.kind === "hold" || action.kind === "release") refreshWallet();
+    }
+  };
+
+  /**
    * Changes one follow-up and, for real meetings, saves it to the meeting's notes.json.
    * Reads the latest saved notes, not this render's: autopilot queues right after a
    * meeting is processed, before a render has its notes.
@@ -940,6 +981,7 @@ export default function App() {
                 autopilotOn={autopilotOn}
                 onOpenAgents={() => setView({ name: "agents" })}
                 onOpenAutopilot={() => setView({ name: "settings" })}
+                onPaid={(itemId, action) => runPaid(meeting.id, itemId, action)}
                 limits={meeting.id === syncWithAda.id ? null : limits}
                 onToggleItem={(itemId) => toggleItem(meeting.id, itemId)}
                 onEditItem={(itemId, fields) => editItem(meeting.id, itemId, fields)}

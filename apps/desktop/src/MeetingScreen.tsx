@@ -4,6 +4,7 @@ import * as m from "motion/react-m";
 import { ChevronRight, Link2, Lock, Search, ShieldCheck, Users } from "lucide-react";
 import { canShareLines, decisionEvidence, formatClock, lineOfQuote, formatDuration, meetingLabel, othersOn, speakerLabel, type ActionItem, type Attendee, type Dropped, type Evidence, type ExportOptions, type FollowUp, type ItemFields, type Meeting, type TranscriptLine, type WalletLimits } from "@aftercall/core";
 import { ExportMenu } from "./ExportMenu";
+import { PaidWorkPanel, type OnPaid } from "./PaidWork";
 import { EditItemButton, EditedMark, ItemEditor, editButtonId, useItemEditing } from "./ActionItemEditor";
 import { FollowUps, followUpTitle, type FollowUpHandlers } from "./FollowUps";
 import { Avatar, AvatarStack, Button, IconButton, Input, MeProvider, Pill, RollingNumber, SectionTitle, Strike, TabPanel, Tabs, Tick, cx, enter, exit, useIsYou } from "./ui";
@@ -52,6 +53,7 @@ export function MeetingScreen({
   autopilotOn,
   onOpenAgents,
   onOpenAutopilot,
+  onPaid,
   sample,
   onNear,
   proofError,
@@ -87,6 +89,8 @@ export function MeetingScreen({
   autopilotOn?: boolean;
   onOpenAgents?: () => void;
   onOpenAutopilot?: () => void;
+  /** Offers an action item as paid work, and runs its escrow, check and release. */
+  onPaid?: OnPaid;
 }) {
   const [tab, setTab] = useState<Tab>(openAt === undefined ? "notes" : "transcript");
   const [target, setTarget] = useState<Jump | null>(openAt === undefined ? null : { at: openAt, quote: "", n: 0, back: { scrollTop: 0 } });
@@ -208,6 +212,7 @@ export function MeetingScreen({
                 onOpenAutopilot={onOpenAutopilot}
                 onShareLine={shareLine}
                 proofOnChain={!!saved?.onChain}
+                onPaid={onPaid}
               />
             ) : (
               <Transcript meeting={meeting} others={others} target={target} onOpenFollowUp={openFollowUp} onShareLine={shareLine} />
@@ -269,6 +274,7 @@ function Notes({
   onOpenAutopilot,
   onShareLine,
   proofOnChain,
+  onPaid,
 }: {
   meeting: Meeting;
   dropped: Dropped[];
@@ -288,6 +294,7 @@ function Notes({
   onShareLine?: (index: number) => void;
   /** The meeting's proof is on NEAR, so its payments point to it and a deal can be held. */
   proofOnChain?: boolean;
+  onPaid?: OnPaid;
 }) {
   const open = meeting.actionItems.filter((a) => !a.done).length;
   const agents = meeting.actionItems.some((a) => a.claimed || a.completed);
@@ -408,6 +415,7 @@ function Notes({
                 roving={roving.row(item.id)}
                 onJump={(e) => jump(e, `action-${item.id}`)}
                 onShare={shareQuote(item)}
+                onPaid={onPaid}
               />
             ))}
           </ul>
@@ -506,6 +514,7 @@ function ActionRow({
   roving,
   onJump,
   onShare,
+  onPaid,
 }: {
   rowKey: string;
   /** The meeting the item is in, for "Hand to an agent". */
@@ -522,6 +531,7 @@ function ActionRow({
   onJump: (e: Evidence) => void;
   /** Shares the transcript line the quote is in. */
   onShare?: () => void;
+  onPaid?: OnPaid;
 }) {
   const textId = useId();
   const quoteId = useId();
@@ -609,6 +619,7 @@ function ActionRow({
         </span>
       </div>
       {item.evidence && <QuoteReveal evidence={item.evidence} open={quote.open} descId={quoteId} onJump={() => onJump(item.evidence!)} onShare={onShare} className="pr-6 pl-[34px]" />}
+      {onPaid && <PaidWorkPanel meetingId={meeting.id} item={item} onPaid={onPaid} />}
     </li>
   );
 }
