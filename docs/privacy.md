@@ -24,7 +24,7 @@ The short answer to "who can read my meeting?", by who is asking. The sections b
 **What isn't proven about the audio.** The app checks the gateway's and Whisper's attestation on every run, with fresh nonces, and won't upload without a TLS key bound in the gateway's quote (`gatewayTlsPin`, `packages/core/src/notes/pipeline.ts`; the pinned upload is `transcribe` in `apps/desktop/src-tauri/src/nearai.rs`). It can't show:
 
 - what the gateway's software does with the audio, such as whether it logs it: that is NEAR AI's policy;
-- that the attested software is NEAR AI's published release: the images aren't checked against a list of NEAR's releases, and the firmware and OS measurements (MRTD, RTMR0–2) aren't pinned;
+- that the attested software is safe: the app checks that each NEAR image was built by NEAR's own GitHub workflow (its build attestation, verified down to Sigstore's log), not what that source does. Other publishers' images are listed, not checked; a NEAR image with no attestation (an older build) shows as a caution; and the firmware and OS measurements (MRTD, RTMR0–2) aren't pinned;
 - how the gateway hands the audio to the Whisper TEE: the app sees only its own connection;
 - that a transcript came from Whisper: NEAR AI doesn't sign transcription responses.
 

@@ -59,7 +59,7 @@ The code is in `packages/core/src/tee/`; the tests are `checks.test.ts` and `nvi
 - **Audio is the one exception:** NEAR AI has no end-to-end encryption for transcription. It goes over TLS pinned to the key the gateway's attestation binds.
 
 **Not covered:**
-- The attested images aren't checked against a list of NEAR's releases.
+- NEAR's attested images are checked against NEAR's GitHub build attestations, which shows NEAR's CI built them, not that their source is safe. Other publishers' images aren't checked, and a NEAR image with no attestation is a caution, not a failure, so an image NEAR deploys without attesting it still runs, with the caution shown.
 - Transcription isn't signed per response.
 - What NEAR AI keeps is set by its own policy.
 

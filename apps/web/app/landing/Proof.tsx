@@ -13,12 +13,12 @@ import { Moment } from "./motion";
  * commands and what it can't prove. The live run is stated, not linked: its proof isn't on NEAR.
  */
 
-const TDX = ["Genuine Intel TDX confidential VM", "Debug mode off", "The TEE made its signing key", "Evidence is fresh", "Boot log matches the quote", "Attested setup file matches the hardware"];
+const TDX = ["Genuine Intel TDX confidential VM", "Debug mode off", "The TEE made its signing key", "Evidence is fresh", "Boot log matches the quote", "Attested setup file matches the hardware", "Images are NEAR's own builds"];
 const GPU = ["Genuine NVIDIA confidential GPU", "GPU evidence is fresh", "GPUs in secure mode"];
 const GROUPS: { name: string; n: number; checks: string[]; extra?: string }[] = [
-  { name: "Gateway TEE", n: 7, checks: [...TDX, "Gateway's TLS key is in its quote"] },
-  { name: "Whisper TEE", n: 9, checks: GPU, extra: "The same six CPU checks, plus" },
-  { name: "Qwen TEE", n: 9, checks: GPU, extra: "The same six CPU checks, plus" },
+  { name: "Gateway TEE", n: 8, checks: [...TDX, "Gateway's TLS key is in its quote"] },
+  { name: "Whisper TEE", n: 10, checks: GPU, extra: "The same seven CPU and software checks, plus" },
+  { name: "Qwen TEE", n: 10, checks: GPU, extra: "The same seven CPU and software checks, plus" },
   {
     name: "On the reply",
     n: 5,
@@ -60,7 +60,7 @@ export function Proof() {
               <SealMark size={88} id="seal-proof" />
               <div>
                 <p id="band-h" className={l.bandTitle}>
-                  30 checks with one node per model
+                  33 checks with one node per model
                 </p>
                 <p className={l.bandSub}>25 before anything is sent. If the gateway or Whisper fails, or no Qwen node passes, nothing leaves your Mac. 5 more on the reply.</p>
               </div>

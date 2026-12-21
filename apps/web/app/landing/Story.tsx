@@ -21,7 +21,7 @@ const STEPS: Step[] = [
     title: "Nothing leaves until the hardware checks out.",
     body: (
       <>
-        Press Stop and make notes. Before any audio is sent, Aftercall checks NEAR AI&apos;s gateway and the Whisper and Qwen machines against a fresh nonce: <b>25 checks</b> with one node per model. If
+        Press Stop and make notes. Before any audio is sent, Aftercall checks NEAR AI&apos;s gateway and the Whisper and Qwen machines against a fresh nonce: <b>28 checks</b> with one node per model. If
         the gateway or Whisper fails, or no Qwen node passes, nothing is sent.
       </>
     ),

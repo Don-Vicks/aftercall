@@ -54,7 +54,7 @@ export default function HowItWorks() {
                 Checked every time, before it’s sent and when it comes back
               </h2>
               <p className={h.intro}>
-                Each recording gets a fresh nonce. Your Mac checks the gateway, Whisper and Qwen against it, then checks the signed reply: 25 checks before anything is sent and 5 on the signed reply, on a typical meeting with one node per model.
+                Each recording gets a fresh nonce. Your Mac checks the gateway, Whisper and Qwen against it, then checks the signed reply: 28 checks before anything is sent and 5 on the signed reply, on a typical meeting with one node per model.
               </p>
             </div>
             <Checks />
