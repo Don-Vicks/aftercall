@@ -65,7 +65,7 @@ export function Hero() {
                 </li>
               ))}
             </ul>
-            <p className={l.trustSub}>25 checks before anything is sent and 5 on the reply, with one node per model.</p>
+            <p className={l.trustSub}>28 checks before anything is sent and 5 on the reply, with one node per model.</p>
             <p className={l.trustCaveat}>Audio goes to NEAR AI over TLS and isn&apos;t end-to-end encrypted. The transcript is, or it isn&apos;t sent.</p>
           </div>
         </Moment>

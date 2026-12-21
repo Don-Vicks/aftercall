@@ -1,4 +1,5 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
+import { githubAttestations } from "@aftercall/core";
 import type { AudioChunk, CostEstimate, Meeting, NotesTransport, ProcessResult, ProofBundle, QuoteReport, StreamProgress, TeeCheck, TranscriptCache } from "@aftercall/core";
 import type { ProofOnChain } from "./near";
 
@@ -20,6 +21,8 @@ export const nearAiTransport: NotesTransport = {
   verifyQuote: (quote) => invoke<QuoteReport>("tee_verify_quote", { quote }),
   nvidiaAttest: (payload) => invoke<string>("tee_nvidia_attest", { payload }),
   nvidiaKeys: () => invoke<string>("tee_nvidia_keys"),
+  // GitHub's API allows browser requests, so the images' build attestations are read here, not in Rust.
+  attestations: githubAttestations(),
   randomHex: () => Array.from(crypto.getRandomValues(new Uint8Array(32)), (b) => b.toString(16).padStart(2, "0")).join(""),
 };
 

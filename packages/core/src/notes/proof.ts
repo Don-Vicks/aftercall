@@ -219,13 +219,13 @@ function signedCall(bundle: ProofBundleV2 | ProofBundleV3, sig: SignatureRespons
 
 const algoName = (b: ProofBundleV2 | ProofBundleV3) => (b.signingAlgo === "ed25519" ? "Ed25519" : "ECDSA");
 
-/** "Signer's setup file matches its hardware", for one TEE that signed. Not that the images in it are NEAR's releases. */
+/** "Signer's setup file matches its hardware", for one TEE that signed. Its images are the app's "Images are NEAR's own builds" check, recorded, not re-checked here. */
 function composeCheck(tee: ProofBundleV2["evidence"][number]): Check {
   return {
     id: "compose",
     label: "Signer's setup file matches its hardware",
     ok: tee.composeHash.length === 64 && tee.mrConfigId === expectedMrConfig(tee.composeHash),
-    detail: `Recorded mr_config is 01 + sha256 of the attested Docker compose (${tee.composeHash.slice(0, 12)}…); its images aren't checked against a list of NEAR's releases`,
+    detail: `Recorded mr_config is 01 + sha256 of the attested Docker compose (${tee.composeHash.slice(0, 12)}…); whether its images are NEAR's own builds is the app's check, recorded with the proof, not re-checked here`,
   };
 }
 

@@ -105,7 +105,7 @@ test("the setup-file check names what it proves and lists the images by digest; 
   const checks = cpuChecks(attestationFor(key, nonce), nonce, quoteFor(key, nonce), null, where);
   const compose = checks.find((c) => c.id.endsWith("-compose"))!;
   assert.equal(compose.label, "Attested setup file matches the hardware");
-  assert.match(compose.detail, new RegExp(`Images: nearaidev/vllm@sha256:${IMAGE_DIGEST.slice(0, 12)}…; not checked against a list of NEAR's releases`));
+  assert.match(compose.detail, new RegExp(`Images: nearaidev/vllm@sha256:${IMAGE_DIGEST.slice(0, 12)}…$`));
   assert.deepEqual(imageDigests(COMPOSE), [`nearaidev/vllm@sha256:${IMAGE_DIGEST}`]);
   const old = cpuChecks(attestationFor(key, nonce), nonce, quoteFor(key, nonce, { status: "OutOfDate", advisoryIds: ["INTEL-SA-00837"] }), null, where)[0];
   assert.equal(old.ok, true);

@@ -164,6 +164,43 @@ export function parseCertificate(der: Uint8Array): Certificate {
   };
 }
 
+/**
+ * A certificate's extensions: OID (hex) to the contents of its extnValue, plus the URIs in
+ * its subjectAltName. For reading what a Sigstore certificate says about the build it signed.
+ */
+export function certificateExtensions(der: Uint8Array): { values: Map<string, Uint8Array>; uris: string[] } {
+  const cert = expect(readTlv(der, 0, der.length), 0x30, "certificate");
+  const tbs = expect(childrenOf(der, cert)[0], 0x30, "tbsCertificate");
+  const wrapper = childrenOf(der, tbs).find((t) => t.tag === 0xa3);
+  const values = new Map<string, Uint8Array>();
+  const uris: string[] = [];
+  if (!wrapper) return { values, uris };
+  for (const ext of childrenOf(der, expect(childrenOf(der, wrapper)[0], 0x30, "extensions"))) {
+    const parts = childrenOf(der, ext);
+    const oid = bytesToHex(contents(der, expect(parts[0], 0x06, "extension id")));
+    const value = contents(der, expect(parts[parts.length - 1], 0x04, "extension value"));
+    values.set(oid, value);
+    if (oid === "551d11") {
+      const names = readTlv(value, 0, value.length);
+      for (const n of childrenOf(value, names)) if (n.tag === 0x86) uris.push(new TextDecoder().decode(contents(value, n)));
+    }
+  }
+  return { values, uris };
+}
+
+/** A DER UTF8String's text, as Sigstore's newer certificate extensions hold it; null for anything else. */
+export function derUtf8(value: Uint8Array): string | null {
+  try {
+    const t = readTlv(value, 0, value.length);
+    return t.tag === 0x0c && t.end === value.length ? new TextDecoder("utf-8", { fatal: true }).decode(contents(value, t)) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Whether `cert` carries a valid signature by `issuer`'s key (RSA-SHA256 or P-384 ECDSA-SHA384). */
+export const issuedBy = (cert: Certificate, issuer: Certificate) => signedBy(cert, issuer);
+
 function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
   return a.length === b.length && a.every((x, i) => x === b[i]);
 }

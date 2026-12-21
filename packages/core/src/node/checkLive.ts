@@ -64,6 +64,8 @@ export function teeLines(checks: TeeCheck[], nvidiaKeysOutage: Outage | null): L
   const gpu = checks.find((c) => /-gpu(-\d+)?$/.test(c.id));
   const nvidia = gpu && !gpu.ok ? (unavailableIn(gpu.detail) ?? (gpu.detail === NO_NVIDIA_KEYS ? nvidiaKeysOutage : null)) : null;
   return checks.map((c): Line => {
+    // GitHub not answering leaves the images unchecked: nothing was shown either way.
+    if (c.ok && c.caution && /-images(-\d+)?$/.test(c.id) && /not checked, /.test(c.detail)) return { outcome: "unavailable", text: c.label, detail: c.detail };
     if (c.ok) return { outcome: "pass", text: c.label, detail: c.caution ? `${c.detail} (caution)` : c.detail };
     const outage = isGpuCheck(c.id) ? nvidia : intel;
     return outage ? { outcome: "unavailable", text: c.label, detail: down(outage) } : { outcome: "fail", text: c.label, detail: c.detail };
@@ -83,7 +85,8 @@ export function attestationErrorLine(what: string, e: unknown): Line {
 export function e2eeLine(node: VerifiedTee | undefined, summaryLines: Line[]): Line {
   const text = "An attested summary node offers its end-to-end encryption key";
   if (node) return { outcome: "pass", text, detail: `Ed25519 key ${node.evidence.signingAddress.slice(0, 10)}…, the signing key bound in its quote: the app would encrypt the transcript to it` };
-  if (summaryLines.some((l) => l.outcome === "unavailable")) return { outcome: "unavailable", text, detail: "the summary model's checks couldn't all run" };
+  // A check shown false outweighs one that couldn't run.
+  if (!summaryLines.some((l) => l.outcome === "fail") && summaryLines.some((l) => l.outcome === "unavailable")) return { outcome: "unavailable", text, detail: "the summary model's checks couldn't all run" };
   return { outcome: "fail", text, detail: "No verified summary node offers a key bound in its quote, so the app would send nothing" };
 }
 

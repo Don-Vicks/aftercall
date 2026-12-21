@@ -3,6 +3,7 @@ import { sha256 } from "@noble/hashes/sha256";
 import { sha384 } from "@noble/hashes/sha512";
 import { bytesToHex, hexToBytes, utf8ToBytes } from "@noble/hashes/utils";
 import { recoverPersonalSign, sha256Hex } from "../notes/verify.ts";
+import { imagesProvenance } from "./provenance.ts";
 
 /**
  * Pure checks behind "Verified", written from NEAR AI's verification docs
@@ -132,7 +133,8 @@ export const isSha256Hex = (s: string | undefined): s is string => typeof s === 
 
 /** The container images the compose pins by digest: "nearaidev/cloud-api@sha256:f75c…". */
 export function imageDigests(compose: string): string[] {
-  return [...new Set([...compose.matchAll(/([A-Za-z0-9][A-Za-z0-9._\/:-]*)@sha256:([0-9a-f]{64})/g)].map((m) => `${m[1]}@sha256:${m[2]}`))];
+  // A compose file may give an image as a variable's default, "${NAME:-image@sha256:…}": the name is what follows ":-".
+  return [...new Set([...compose.matchAll(/([A-Za-z0-9][A-Za-z0-9._\/:-]*)@sha256:([0-9a-f]{64})/g)].map((m) => `${m[1].replace(/^.*:-/, "")}@sha256:${m[2]}`))];
 }
 
 /** mr_config_id = 0x01 || sha256(app_compose) || 15 zero bytes. */
@@ -270,8 +272,8 @@ export function cpuChecks(att: TeeAttestation, nonce: string, quote: QuoteReport
   const compose = appCompose(att);
   const composeHash = compose ? sha256Hex(compose) : "";
   const images = compose ? imageDigests(compose) : [];
-  // This proves the setup file shown is the one measured, not that its images are
-  // NEAR's releases: there is no pinned list of NEAR's image digests to check them against.
+  // This proves the setup file shown is the one measured. Whether its images are NEAR's own
+  // builds is the next check, imagesCheck.
   checks.push(
     check(
       w,
@@ -281,11 +283,37 @@ export function cpuChecks(att: TeeAttestation, nonce: string, quote: QuoteReport
       compose
         ? `sha256 of the attested Docker compose (${composeHash.slice(0, 12)}…) is the quote's mr_config. ${
             images.length ? `Images: ${images.map((i) => i.replace(/@sha256:([0-9a-f]{12})[0-9a-f]+$/, "@sha256:$1…")).join(", ")}` : "It names no image by digest"
-          }; not checked against a list of NEAR's releases`
+          }`
         : "No app compose in the attestation",
     ),
   );
   return checks;
+}
+
+/**
+ * Whether the images in the attested setup file are NEAR's own builds (tee/provenance.ts).
+ * Proven wrong fails it; GitHub not answering, or a format Aftercall can't read yet, is a
+ * caution: nothing was shown wrong, and nothing was shown right.
+ */
+export async function imagesCheck(att: TeeAttestation, w: Where, ask: ((repo: string, digest: string) => Promise<string | null>) | undefined): Promise<TeeCheck> {
+  const compose = appCompose(att);
+  if (!compose) return check(w, "images", "Images are NEAR's own builds", false, "No app compose in the attestation");
+  const results = await imagesProvenance(imageDigests(compose), ask);
+  const short = (image: string) => image.replace(/@sha256:([0-9a-f]{12})[0-9a-f]+$/, "@sha256:$1…");
+  const near = results.filter((r) => r.repo);
+  const others = results.filter((r) => !r.repo).map((r) => short(r.image).replace(/@sha256:.*$/, ""));
+  const wrong = near.filter((r) => r.result?.status === "wrong");
+  const unchecked = near.filter((r) => r.result?.status === "unchecked" || r.result?.status === "unattested");
+  const day = (s: number) => new Date(s * 1000).toISOString().slice(0, 10);
+  const lines = near.map(({ image, result }) =>
+    result?.status === "built"
+      ? `${short(image)} built by ${result.repo} (${result.workflow.replace(/^\.github\/workflows\//, "").replace(/@refs\/heads\//, ", ")}, commit ${result.commit.slice(0, 7)}), in Sigstore's log ${day(result.loggedAt)}`
+      : `${short(image)}: ${result?.status === "unchecked" ? "not checked, " : ""}${result?.why}`,
+  );
+  const tail = others.length ? `. Other publishers' images, not checked: ${others.join(", ")}` : "";
+  if (!near.length) return { ...check(w, "images", "Images are NEAR's own builds", true, `It names no NEAR image${tail}`), caution: true };
+  const c = check(w, "images", "Images are NEAR's own builds", wrong.length === 0, `${lines.join("; ")}${tail}`);
+  return wrong.length === 0 && unchecked.length ? { ...c, caution: true } : c;
 }
 
 // ---------- response signature ----------
