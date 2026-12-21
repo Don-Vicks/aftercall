@@ -132,7 +132,8 @@ export const isSha256Hex = (s: string | undefined): s is string => typeof s === 
 
 /** The container images the compose pins by digest: "nearaidev/cloud-api@sha256:f75c…". */
 export function imageDigests(compose: string): string[] {
-  return [...new Set([...compose.matchAll(/([A-Za-z0-9][A-Za-z0-9._\/:-]*)@sha256:([0-9a-f]{64})/g)].map((m) => `${m[1]}@sha256:${m[2]}`))];
+  // A compose file may give an image as a variable's default, "${NAME:-image@sha256:…}": the name is what follows ":-".
+  return [...new Set([...compose.matchAll(/([A-Za-z0-9][A-Za-z0-9._\/:-]*)@sha256:([0-9a-f]{64})/g)].map((m) => `${m[1].replace(/^.*:-/, "")}@sha256:${m[2]}`))];
 }
 
 /** mr_config_id = 0x01 || sha256(app_compose) || 15 zero bytes. */
