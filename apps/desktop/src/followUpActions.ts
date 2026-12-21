@@ -32,7 +32,8 @@ import {
 import { HAS_BACKEND, backend } from "./backend";
 import { builtInContract, contractFollowupId, near, oneClick, signInWallet, waitFor, DEAL_URL, VERIFY_URL, WEB_URL, type NearConfig } from "./near";
 import type { SavedNotes } from "./nearai";
-import { recapAgentWork, senderName } from "./RecapSettings";
+import { invoke } from "@tauri-apps/api/core";
+import { recapAgentWork, recapVia, senderName } from "./RecapSettings";
 import { slackWebhook } from "./slack";
 
 /** A change to one follow-up; the app applies it and saves the meeting. */
@@ -74,6 +75,31 @@ export async function postToSlack(meeting: Meeting, f: EmailFollowUp, saved?: Sa
 }
 
 /**
+ * Sends the recap from the person's own Mail account on this Mac: Rust asks Mail to send it,
+ * so it goes from their address through their own mail provider and no Aftercall server sees
+ * it. The first time, macOS asks whether Aftercall may control Mail.
+ */
+export async function sendFromMail(meeting: Meeting, f: EmailFollowUp, apply: Apply, saved?: SavedNotes): Promise<void> {
+  const before = f.status === "sent" ? { status: "sent" as const, doneAt: f.doneAt, ref: f.ref, sentVia: f.sentVia } : { status: "proposed" as const };
+  apply({ status: "sending", error: undefined });
+  try {
+    const recap = buildRecap(meeting, f, { sender: senderName() || undefined, facts: recapFacts(meeting, saved), agentWork: recapAgentWork() });
+    await invoke<void>("mail_send_recap", { to: recap.to, subject: recap.subject, text: recap.text });
+    apply({ status: "sent", doneAt: hhmm(), ref: undefined, sentVia: "mail" });
+  } catch (e) {
+    apply({ ...before, error: e instanceof Error ? e.message : String(e) });
+  }
+}
+
+/** Send, autopilot and your phone's approval: from Mail unless you chose Aftercall in Settings. */
+export async function deliverRecap(meeting: Meeting, f: EmailFollowUp, apply: Apply, saved?: SavedNotes): Promise<void> {
+  const via = recapVia();
+  if (via === "mail") return sendFromMail(meeting, f, apply, saved);
+  if (via === "aftercall") return sendRecap(meeting, f, apply, saved);
+  apply({ error: "Sending needs the Mac app. Use Draft in Mail." });
+}
+
+/**
  * Sends the recap through the Aftercall backend (Resend), signed in with this Mac's key. Sending
  * a sent recap again is the same call; if that fails, it stays sent (it was, the first time) and
  * says what went wrong.
@@ -87,7 +113,7 @@ export async function sendRecap(meeting: Meeting, f: EmailFollowUp, apply: Apply
     const name = senderName();
     const recap = buildRecap(meeting, f, { sender: name || undefined, facts: recapFacts(meeting, saved), agentWork: recapAgentWork() });
     const { id } = await backend.sendRecap({ ...recap, senderName: name || config?.account });
-    apply({ status: "sent", doneAt: hhmm(), ref: id });
+    apply({ status: "sent", doneAt: hhmm(), ref: id, sentVia: "aftercall" });
   } catch (e) {
     apply({ ...before, error: e instanceof Error ? e.message : String(e) });
   }

@@ -67,7 +67,7 @@ const PLACES: { icon: ReactNode; name: string; kind: string; sees: string; keeps
     sees: "One encrypted backup file a day: notes, projects, NEAR settings and autopilot rules, sealed with a key made from your recovery phrase. Never audio, the NEAR AI key or the key that opens it.",
     keeps: "The 7 newest automatic backups; Aftercall deletes older ones. What iCloud keeps after a delete is Apple's policy.",
   },
-  { icon: <Mail size={14} strokeWidth={1.75} />, name: "Resend", kind: "Recap email", sees: "Recaps you send through Aftercall.", keeps: "Sent mail, under Resend's own policy." },
+  { icon: <Mail size={14} strokeWidth={1.75} />, name: "Resend", kind: "Only if you turn on Send through Aftercall", sees: "Recaps sent through Aftercall. By default recaps go from your own Mail account, and Resend sees none.", keeps: "Sent mail, under Resend's own policy." },
   {
     icon: <Hash size={14} strokeWidth={1.75} />,
     name: "Slack",

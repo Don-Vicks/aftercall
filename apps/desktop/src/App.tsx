@@ -4,6 +4,7 @@ import * as m from "motion/react-m";
 import { UNDO_SECONDS, agentWallet, awaitsYou, applyItemEdit, holdInterruptedAutopilot, meetingAutopilotDecision, newRecap, originalItem, projectDeletion, rematchPayees, restoreItem, type FollowUp, type ItemFields, type ItemOptions, type Meeting, type Payee, type PayeeDestination, type ProjectBrief, type BriefSource, type WalletLimits } from "@aftercall/core";
 import { loadRules } from "./autopilot";
 import { HAS_BACKEND } from "./backend";
+import { recapVia } from "./RecapSettings";
 import { Sidebar } from "./Sidebar";
 import { MeetingScreen } from "./MeetingScreen";
 import { ProcessingScreen } from "./ProcessingScreen";
@@ -29,6 +30,7 @@ import {
   claimedAccounts,
   confirmClaim,
   createClaim,
+  deliverRecap,
   draftInMail,
   emailDealLink,
   escrowInWallet,
@@ -40,7 +42,6 @@ import {
   previewCrossChain,
   refreshEscrow,
   releaseEscrow,
-  sendRecap,
   waitingForClaims,
   waitingOnEscrows,
   type Patch,
@@ -653,7 +654,7 @@ export default function App() {
           setTimeout(() => apply(id)(outcome), 1600);
           return;
         }
-        if (f.kind === "email") sendRecap(meeting, f, apply(id), saved[meeting.id]);
+        if (f.kind === "email") deliverRecap(meeting, f, apply(id), saved[meeting.id]);
         else if (destinations[f.payeeAccount]) payCrossChain(meeting, f, destinations[f.payeeAccount], apply(id), saved[meeting.id]).then(refreshWallet);
         else pay(meeting, f, apply(id), saved[meeting.id]).then(refreshWallet);
       },
@@ -734,8 +735,8 @@ export default function App() {
     for (const f of m.followUps) {
       // A payment on another chain needs a fresh quote the person has seen: never autopilot.
       if (f.kind === "payment" && destinations[f.payeeAccount]) continue;
-      // Recaps go out through the backend; a build without one leaves them for Draft in Mail.
-      if (f.kind === "email" && !HAS_BACKEND) continue;
+      // Recaps go from Mail on this Mac, or through the backend if chosen; with neither, they wait for Draft in Mail.
+      if (f.kind === "email" && !recapVia()) continue;
       // Only from verified notes, and only when every rule passes.
       if (!meetingAutopilotDecision(m, f, rules, limits).run) continue;
       queuedHere.current.add(`${m.id}:${f.id}`);
@@ -759,7 +760,7 @@ export default function App() {
           if (f.kind === "payment" && destinations[f.payeeAccount]) continue;
           // Marked as autopilot's only once it went out, so a later manual approval isn't credited to it.
           const apply = (patch: Patch) => patchFollowUp(m.id, f.id, patch.status === "sent" || patch.status === "paid" ? { ...patch, byAutopilot: true } : patch);
-          if (f.kind === "email") sendRecap(m, f, apply, saved[m.id]);
+          if (f.kind === "email") deliverRecap(m, f, apply, saved[m.id]);
           else pay(m, f, apply, saved[m.id]).then(refreshWallet);
         }
       }
@@ -897,7 +898,7 @@ export default function App() {
     (m: Meeting, f: FollowUp): ItemOptions => {
       const route = handlersFor(m).routeFor(f);
       const quoted = route && f.kind === "payment" ? latestPreview(f, route) : undefined;
-      return { backend: HAS_BACKEND, claimLinks: HAS_BACKEND, route, ...(quoted ? { quoted } : {}), ...(m.id === syncWithAda.id ? { sample: true } : {}) };
+      return { backend: recapVia() === "aftercall", mail: recapVia() === "mail", claimLinks: HAS_BACKEND, route, ...(quoted ? { quoted } : {}), ...(m.id === syncWithAda.id ? { sample: true } : {}) };
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [destinations],
